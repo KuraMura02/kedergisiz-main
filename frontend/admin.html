@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Админ-панель — KEDERGІSІZ AI</title>
+  <link rel="stylesheet" href="/assets/styles.css">
+</head>
+<body>
+  <a class="skip-link" href="#main">Перейти к содержимому</a>
+  <header class="topbar" role="banner">
+    <a class="btn" href="/">← Карта</a>
+    <span class="brand"><span class="logo" aria-hidden="true"></span> KEDERGІSІZ AI · Админ-панель</span>
+    <span class="spacer"></span>
+    <span id="auth-area"></span>
+  </header>
+
+  <main id="main" style="max-width:1100px;margin:0 auto;padding:18px">
+    <h1>Админ-панель</h1>
+    <p class="notice info">Администратор проверяет данные. <strong>AI-анализ не считается подтверждённым фактом автоматически</strong> — требуется человеческая проверка. Непроверенные данные не выдаются за доступные.</p>
+
+    <!-- login -->
+    <section class="panel" id="admin-auth" aria-label="Вход администратора">
+      <h2>Вход (роль admin)</h2>
+      <form id="admin-login">
+        <div class="field"><label for="a-email">Email</label><input id="a-email" type="email" required></div>
+        <div class="field"><label for="a-pass">Пароль</label><input id="a-pass" type="password" required></div>
+        <button class="btn btn-primary" type="submit">Войти</button>
+        <p id="a-msg" class="muted" aria-live="polite"></p>
+      </form>
+    </section>
+
+    <div id="admin-area" hidden>
+      <nav class="admin-nav" aria-label="Разделы">
+        <button class="btn active" data-tab="buildings">Объекты</button>
+        <button class="btn" data-tab="ai">AI-отчёты</button>
+        <button class="btn" data-tab="reports">Обращения</button>
+        <button class="btn" data-tab="obstacles">Препятствия</button>
+        <button class="btn" data-tab="stats">Статистика</button>
+        <button class="btn" data-tab="changes">Изменения</button>
+      </nav>
+      <section class="panel" id="tab-body" aria-live="polite"></section>
+    </div>
+  </main>
+
+  <div id="toast" class="toast" role="status" hidden></div>
+  <script type="module" src="/assets/admin.js"></script>
+</body>
+</html>

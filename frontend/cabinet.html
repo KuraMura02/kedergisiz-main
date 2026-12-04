@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Кабинет — KEDERGІSІZ AI</title>
+  <link rel="stylesheet" href="/assets/styles.css">
+</head>
+<body>
+  <a class="skip-link" href="#main">Перейти к содержимому</a>
+  <header class="topbar" role="banner">
+    <a class="btn" href="/">← Карта</a>
+    <span class="brand"><span class="logo" aria-hidden="true"></span> KEDERGІSІZ AI</span>
+    <span class="spacer"></span>
+    <span id="auth-area"></span>
+  </header>
+
+  <main id="main" style="max-width:900px;margin:0 auto;padding:18px">
+    <h1>Личный кабинет</h1>
+
+    <!-- Auth -->
+    <section class="panel" id="auth-panel" aria-label="Авторизация">
+      <div class="row">
+        <div style="flex:1 1 320px">
+          <h2>Вход</h2>
+          <form id="login-form">
+            <div class="field"><label for="login-email">Email</label><input id="login-email" type="email" required autocomplete="email"></div>
+            <div class="field"><label for="login-pass">Пароль</label><input id="login-pass" type="password" required autocomplete="current-password"></div>
+            <button class="btn btn-primary btn-block" type="submit">Войти</button>
+          </form>
+          <p id="login-msg" class="muted" aria-live="polite"></p>
+        </div>
+        <div style="flex:1 1 320px">
+          <h2>Регистрация</h2>
+          <form id="register-form">
+            <div class="field"><label for="reg-name">Имя</label><input id="reg-name" type="text" required autocomplete="name"></div>
+            <div class="field"><label for="reg-email">Email</label><input id="reg-email" type="email" required autocomplete="email"></div>
+            <div class="field"><label for="reg-phone">Телефон (необязательно)</label><input id="reg-phone" type="tel" autocomplete="tel"></div>
+            <div class="field"><label for="reg-pass">Пароль (мин. 8 символов)</label><input id="reg-pass" type="password" required minlength="8" autocomplete="new-password"></div>
+            <button class="btn btn-block" type="submit">Зарегистрироваться</button>
+          </form>
+          <p id="reg-msg" class="muted" aria-live="polite"></p>
+        </div>
+      </div>
+    </section>
+
+    <!-- Profile + data (shown when authed) -->
+    <div id="profile-area" hidden>
+      <section class="panel" aria-label="Профиль">
+        <div class="row" style="justify-content:space-between;align-items:center">
+          <h2>Профиль</h2><button class="btn" id="logout" type="button">Выйти</button>
+        </div>
+        <form id="profile-form">
+          <div class="field"><label for="pf-name">Имя</label><input id="pf-name" type="text" required></div>
+          <div class="field"><label for="pf-phone">Телефон</label><input id="pf-phone" type="tel"></div>
+          <p class="muted" id="pf-email"></p>
+          <button class="btn" type="submit">Сохранить</button><span id="pf-msg" class="muted" aria-live="polite"></span>
+        </form>
+      </section>
+
+      <section class="panel" aria-label="Сообщить об изменении доступности">
+        <h2>Сообщить об изменении доступности объекта</h2>
+        <p class="muted">Например: сломался пандус, исчезла помеха, появился альтернативный вход. Обращение попадёт на проверку.</p>
+        <form id="change-form">
+          <div class="field"><label for="ch-building">Здание</label><select id="ch-building"></select></div>
+          <div class="field"><label for="ch-category">Что изменилось</label><select id="ch-category"></select></div>
+          <div class="field"><label for="ch-desc">Описание</label><textarea id="ch-desc"></textarea></div>
+          <button class="btn btn-primary" type="submit">Отправить</button><span id="ch-msg" class="muted" aria-live="polite"></span>
+        </form>
+      </section>
+
+      <section class="panel" aria-label="Сохранённые здания"><h2>Сохранённые здания</h2><div id="saved-list"></div></section>
+      <section class="panel" aria-label="История маршрутов"><h2>История маршрутов</h2><div id="routes-list"></div></section>
+      <section class="panel" aria-label="История обращений"><h2>История обращений</h2><div id="reports-list"></div></section>
+      <section class="panel" aria-label="Загруженные фотографии"><h2>Загруженные фотографии</h2><div id="photos-list"></div></section>
+    </div>
+  </main>
+
+  <div id="toast" class="toast" role="status" hidden></div>
+  <script type="module" src="/assets/cabinet.js"></script>
+</body>
+</html>

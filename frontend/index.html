@@ -1,0 +1,149 @@
+﻿<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>KEDERGІSІZ AI — Доступная навигация Кызылорды</title>
+  <meta name="description" content="Интеллектуальная навигация для людей на инвалидных колясках и с ограниченной мобильностью. AI-анализ доступности входов, доступные маршруты, обращения.">
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+        integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="">
+  <link rel="stylesheet" href="/assets/styles.css">
+</head>
+<body>
+  <a class="skip-link" href="#main">Перейти к содержимому</a>
+
+  <header class="topbar" role="banner">
+    <span class="brand"><span class="logo" aria-hidden="true"></span>
+      <span id="app-name">KEDERGІSІZ AI</span></span>
+    <span id="tagline" class="muted footer-note" style="margin-left:6px">Доступная навигация Кызылорды</span>
+    <span class="spacer"></span>
+    <span class="lang" role="group" aria-label="Язык / Тіл / Language">
+      <button class="btn" id="lang-ru" type="button" aria-pressed="true" title="Русский">RU</button>
+      <button class="btn" id="lang-kk" type="button" title="Қазақша">KK</button>
+      <button class="btn" id="lang-en" type="button" title="English">EN</button>
+    </span>
+    <span id="auth-area"></span>
+    <a class="btn" id="admin-link" href="/admin">Админ-панель</a>
+  </header>
+
+  <main id="main" class="app">
+    <!-- Sidebar -->
+    <section class="sidebar" aria-label="Панель управления картой">
+      <!-- Search + filters -->
+      <div class="panel">
+        <label for="search" class="sr-only">Найти здание или организацию</label>
+        <div class="searchbar">
+          <input id="search" type="search" autocomplete="off" placeholder="Найти здание или организацию…">
+          <button class="btn btn-primary" id="btn-search" type="button">Найти</button>
+        </div>
+        <div class="field" style="margin-top:10px;margin-bottom:0">
+          <label for="filter-status">Фильтр доступности</label>
+          <select id="filter-status">
+            <option value="">Все статусы</option>
+            <option value="accessible">Доступные</option>
+            <option value="partially_accessible">Частично доступные</option>
+            <option value="inaccessible">Недоступные</option>
+            <option value="uncertain">Не проверено</option>
+          </select>
+        </div>
+        <div class="row" style="margin-top:10px">
+          <button class="btn btn-primary btn-block" id="btn-route" type="button">Построить доступный маршрут</button>
+          <button class="btn btn-block" id="btn-ai" type="button">Проверить вход с помощью AI</button>
+        </div>
+        <div class="row" style="margin-top:8px">
+          <button class="btn btn-block" id="btn-reports" type="button">Обращения</button>
+          <a class="btn btn-block" href="/cabinet">Сохранённые</a>
+        </div>
+      </div>
+
+      <!-- Search results -->
+      <div id="results" aria-label="Результаты поиска" aria-live="polite"></div>
+
+      <!-- Route panel -->
+      <div class="panel" id="route-panel" hidden aria-label="Доступный маршрут">
+        <div class="row" style="justify-content:space-between;align-items:center">
+          <h2>Доступный маршрут</h2>
+          <button class="btn" id="route-close" type="button" aria-label="Закрыть">✕</button>
+        </div>
+        <div class="field"><label for="origin-name">Откуда</label>
+          <input id="origin-name" type="text" placeholder="Нажмите «Выбрать на карте» или «Моё местоположение»"></div>
+        <div class="row" style="margin-bottom:10px">
+          <button class="btn" type="button" data-pick="origin">Выбрать на карте</button>
+          <button class="btn" type="button" id="origin-myloc">Моё местоположение</button>
+        </div>
+        <div class="field"><label for="dest-name">Куда</label>
+          <input id="dest-name" type="text" placeholder="Выберите здание на карте"></div>
+        <div class="row" style="margin-bottom:10px"><button class="btn" type="button" data-pick="dest">Выбрать на карте</button></div>
+        <div class="field"><label for="profile">Профиль</label>
+          <select id="profile"><option value="wheelchair">Инвалидная коляска</option><option value="reduced_mobility">Ограниченная мобильность</option></select></div>
+        <button class="btn btn-primary btn-block" id="route-build" type="button">Построить маршрут</button>
+        <div id="route-result" style="margin-top:12px" aria-live="polite"></div>
+      </div>
+
+      <!-- Building card -->
+      <div class="panel card" id="card" hidden aria-live="polite"></div>
+
+      <!-- Legend -->
+      <div class="panel legend" aria-label="Легенда карты"><h2>Легенда</h2><div id="legend-body"></div></div>
+
+      <p class="footer-note muted" id="demo-note"></p>
+    </section>
+
+    <!-- Map -->
+    <div class="map-wrap"><div id="map" role="application" aria-label="Интерактивная карта Кызылорды"></div></div>
+  </main>
+
+  <!-- AI modal -->
+  <div class="modal-backdrop" id="ai-modal" hidden role="dialog" aria-modal="true" aria-labelledby="ai-title">
+    <div class="modal">
+      <div class="row" style="justify-content:space-between;align-items:center">
+        <h2 id="ai-title">Проверить вход с помощью AI</h2>
+        <button class="btn" id="ai-close" type="button" aria-label="Закрыть">✕</button>
+      </div>
+      <p class="muted">Загрузите фотографию входа. AI определит видимые препятствия. Результат <strong>не подтверждён</strong> до человеческой проверки; невозможное по фото остаётся «unknown». EXIF-метаданные удаляются.</p>
+      <div class="field"><label for="ai-file">Фотография входа (JPEG/PNG/WEBP, ≤10 МБ)</label>
+        <input id="ai-file" type="file" accept="image/jpeg,image/png,image/webp"></div>
+      <div class="field"><label for="ai-building">Привязать к зданию (необязательно)</label><select id="ai-building"></select></div>
+      <button class="btn btn-primary btn-block" id="ai-run" type="button">Анализировать</button>
+      <div id="ai-result" style="margin-top:12px" aria-live="polite"></div>
+    </div>
+  </div>
+
+  <!-- Report modal -->
+  <div class="modal-backdrop" id="report-modal" hidden role="dialog" aria-modal="true" aria-labelledby="report-title">
+    <div class="modal">
+      <div class="row" style="justify-content:space-between;align-items:center">
+        <h2 id="report-title">Сообщить о проблеме</h2>
+        <button class="btn" id="report-close" type="button" aria-label="Закрыть">✕</button>
+      </div>
+      <form id="report-form">
+        <div class="field"><label for="report-building">Здание</label><select id="report-building"></select></div>
+        <div class="field"><label for="report-category">Категория проблемы</label><select id="report-category" required></select></div>
+        <div class="field"><label for="report-desc">Описание ситуации</label><textarea id="report-desc" maxlength="4000"></textarea></div>
+        <div class="field"><label for="report-photo">Фотография</label><input id="report-photo" type="file" accept="image/jpeg,image/png,image/webp"></div>
+        <fieldset style="border:1px solid var(--line);border-radius:10px;margin-bottom:14px">
+          <legend>Геолокация</legend>
+          <div class="row">
+            <input id="report-lat" type="number" step="any" placeholder="Широта" aria-label="Широта">
+            <input id="report-lng" type="number" step="any" placeholder="Долгота" aria-label="Долгота">
+          </div>
+          <button class="btn" type="button" id="report-geo" style="margin-top:8px">Определить моё местоположение</button>
+        </fieldset>
+        <div class="field"><label for="report-contact">Контакт (по желанию)</label><input id="report-contact" type="text" maxlength="255"></div>
+        <div class="row">
+          <button class="btn btn-primary" type="submit">Отправить</button>
+          <button class="btn" type="button" id="report-close2">Отмена</button>
+        </div>
+      </form>
+      <div id="report-result" style="margin-top:12px" aria-live="polite"></div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast" role="status" hidden></div>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
+          integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
+  <script type="module" src="/assets/app.js"></script>
+</body>
+</html>
+
