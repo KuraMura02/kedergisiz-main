@@ -50,6 +50,12 @@ export const api = {
   analyzePhoto: (id) => request(`/api/photos/${id}/analyze`, { method: "POST", body: { consent: true } }),
   deletePhoto: (id) => request(`/api/photos/${id}`, { method: "DELETE" }),
   osmFeatures: () => request("/api/osm/features", { auth: false }),
+  imageryPhotos: (params = {}) => request("/api/imagery/photos?" + new URLSearchParams(clean(params)).toString(), { auth: false }),
+  imageryPhoto: (id) => request(`/api/imagery/photos/${id}`),
+  imageryCoverage: () => request("/api/imagery/coverage", { auth: false }),
+  imageryStatus: () => request("/api/imagery/status", { auth: false }),
+  imageryScan: () => request("/api/admin/imagery/scan", { method: "POST" }),
+  imageryAnalyze: (limit) => request(`/api/admin/imagery/analyze?limit=${limit}`, { method: "POST" }),
 
   createObstacle: (b) => request("/api/obstacles", { method: "POST", body: b }),
   voteObstacle: (id, still_there) => request(`/api/obstacles/${id}/confirm`, { method: "POST", body: { still_there } }),

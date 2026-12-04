@@ -77,20 +77,28 @@ function renderBarriers(r) {
   return bars || "—";
 }
 
+async function externalForReview() {
+  // pictures from open sources that have AI findings waiting for a person
+  const waiting = await api.adminFindings("pending");
+  const ids = [...new Set(waiting.filter((f) => f.external && f.detection === "detected").map((f) => f.photo_id))].slice(0, 30);
+  return Promise.all(ids.map(async (id) => ({ ...(await api.imageryPhoto(id)), building_name: null })));
+}
+
 async function renderPhotos() {
-  const photos = await api.adminPhotos();
+  const photos = [...await api.adminPhotos(), ...await externalForReview()];
   if (!photos.length) return `<h2>Фото и AI-выводы</h2><p class="muted">Фотографий пока нет.</p>`;
   const MOD = { pending: "ожидает модерации", approved: "одобрено", rejected: "отклонено" };
   const waiting = (p) => p.moderation_status === "pending" || (p.analysis?.findings || []).some((f) => f.review_status === "pending" && f.detection !== "unknown");
   photos.sort((a, b) => Number(waiting(b)) - Number(waiting(a)));
   return `<h2>Фото и AI-выводы</h2><p class="muted">Сравните каждый вывод с фото. Только подтверждённые выводы становятся проверенными данными и учитываются в маршрутах.</p>
   <ul class="clean">${photos.map((p) => `<li>
-    <strong>${escapeHtml(p.building_name || "без объекта")}</strong> · ${escapeHtml(p.element_label)} · <span class="chip">${MOD[p.moderation_status]}</span>
+    <strong>${escapeHtml(p.external ? (p.external.street_name || "вне улиц карты") : (p.building_name || "без объекта"))}</strong> · ${escapeHtml(p.element_label)} · <span class="chip">${MOD[p.moderation_status] || "из открытого источника"}</span>
+    ${p.external ? `<div class="footer-note"><a href="${escapeHtml(p.external.page_url)}" target="_blank" rel="noopener">${escapeHtml(p.external.label)}</a> · ${escapeHtml(p.external.author)} · ${escapeHtml(p.external.license)} · координаты — место камеры${p.external.routing_allowed ? "" : " · в маршрутах не используется"}</div>` : ""}
     <div>${p.url ? `<a href="${p.url}" target="_blank" rel="noopener"><img src="${p.url}" alt="Фото: ${escapeHtml(p.element_label)}" style="max-width:320px;margin-top:6px;border-radius:8px"></a>` : ""}</div>
     <div class="row" style="margin:8px 0">
-      ${p.moderation_status !== "approved" ? `<button class="btn btn-primary" data-mod="approved" data-photo-id="${p.id}">Одобрить фото</button>` : ""}
+      ${!p.external && p.moderation_status !== "approved" ? `<button class="btn btn-primary" data-mod="approved" data-photo-id="${p.id}">Одобрить фото</button>` : ""}
       ${p.moderation_status !== "rejected" ? `<button class="btn" data-mod="rejected" data-photo-id="${p.id}">Отклонить фото</button>` : ""}
-      <button class="btn btn-danger" data-photo-delete="${p.id}">Удалить</button>
+      <button class="btn btn-danger" data-photo-delete="${p.id}">${p.external ? "Скрыть" : "Удалить"}</button>
     </div>
     ${p.analysis ? `<div class="muted footer-note">Модель ${escapeHtml(p.analysis.model || "—")} · ${new Date(p.analysis.created_at).toLocaleString()}</div>
       ${p.analysis.findings.filter((f) => f.detection !== "unknown" || f.review_status !== "pending").map((f) => reviewRow(f, p)).join("") || `<p class="muted">Нет выводов для проверки.</p>`}`
@@ -104,7 +112,7 @@ function reviewRow(f, p) {
   if (f.review_status !== "pending") {
     return `<div class="review">${head}<div>${f.review_status === "confirmed" ? `Подтверждено: ${f.confirmed_value === "present" ? "есть" : "нет"}` : "Отклонено"}</div></div>`;
   }
-  const onPath = ["sidewalk", "crossing"].includes(p.element);
+  const onPath = !p.external && ["sidewalk", "crossing"].includes(p.element);
   const types = (config.obstacle_types || []).map((x) => `<option value="${x.type}">${escapeHtml(x.label)}</option>`).join("");
   const label = escapeHtml(f.label);
   return `<form class="review" data-finding="${f.id}">${head}
@@ -200,7 +208,7 @@ function bindTabActions() {
   }));
   body.querySelectorAll("[data-finding-reject]").forEach((btn) => btn.addEventListener("click", () => reviewFinding(btn.dataset.findingReject, { decision: "reject" })));
   body.querySelectorAll("[data-mod]").forEach((btn) => btn.addEventListener("click", async () => { try { await api.adminModeratePhoto(btn.dataset.photoId, { decision: btn.dataset.mod }); render(); } catch (e) { alert(e.message); } }));
-  body.querySelectorAll("[data-photo-delete]").forEach((btn) => btn.addEventListener("click", async () => { if (confirm("Удалить фото безвозвратно?")) { await api.deletePhoto(btn.dataset.photoDelete); render(); } }));
+  body.querySelectorAll("[data-photo-delete]").forEach((btn) => btn.addEventListener("click", async () => { if (confirm("Удалить фото (снимок из открытого источника будет скрыт)?")) { await api.deletePhoto(btn.dataset.photoDelete); render(); } }));
   body.querySelectorAll("[data-approve]").forEach((btn) => btn.addEventListener("click", async () => { await api.adminReviewAi(btn.dataset.approve, { decision: "approved", note: "Подтверждено администратором" }); render(); }));
   body.querySelectorAll("[data-reject]").forEach((btn) => btn.addEventListener("click", async () => { await api.adminReviewAi(btn.dataset.reject, { decision: "rejected", note: "Отклонено администратором" }); render(); }));
   body.querySelectorAll("[data-set-status]").forEach((btn) => btn.addEventListener("click", async () => {

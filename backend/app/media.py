@@ -7,6 +7,7 @@ only confirmed findings become verified features / obstacles that routing trusts
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import hmac
 import logging
@@ -24,6 +25,8 @@ from .ai_client import AIServiceError, AIServiceUnavailable
 from .config import get_settings
 from .db import get_db
 from .features import DETECTION_LABELS, DETECTIONS, ELEMENTS, FEATURES, PATH_ELEMENTS
+from .imagery.service import fetch_for_analysis, policy, street_photos_near
+from .imagery.sources import SourceError
 from .models import (
     UNCERTAIN,
     AIAnalysis,
@@ -88,7 +91,11 @@ def _signature(photo_id: str, expires: int) -> str:
 
 
 def photo_url(photo: Photo, viewer: User | None = None) -> str | None:
-    """Public URL for moderated photos; a short-lived signed one for the owner/admin otherwise."""
+    """Public URL for moderated photos; a short-lived signed one for the owner/admin otherwise.
+    External photos are shown from their provider; we hold no copy."""
+    if photo.external_source:
+        hidden = photo.moderation_status == "rejected" and not (viewer and viewer.role == "admin")
+        return None if hidden else photo.thumb_url
     base = f"/api/photos/{photo.id}/file"
     if photo.moderation_status == "approved":
         return base
@@ -117,6 +124,21 @@ async def save_photo(db: Session, *, data: bytes, building_id: str | None, entra
     )
     db.add(photo); db.commit(); db.refresh(photo)
     return photo
+
+
+def external_out(p: Photo) -> dict | None:
+    if not p.external_source:
+        return None
+    rules = policy(p.external_source)
+    return {
+        "source": p.external_source, "label": rules.label, "page_url": p.source_url, "image_url": p.image_url,
+        "author": p.author, "license": p.license, "license_url": p.license_url,
+        "captured_at": p.captured_at.isoformat() if p.captured_at else None, "heading": p.heading,
+        "is_pano": p.is_pano, "position_accuracy_m": p.position_accuracy_m, "street_name": p.street_name,
+        "street_distance_m": p.street_distance_m, "ai_allowed": rules.ai_allowed,
+        "routing_allowed": rules.routing_allowed, "terms_note": rules.note, "ai_error": p.ai_error,
+        "provider_labels": p.external_labels or [],
+    }
 
 
 def delete_photo_records(db: Session, photo: Photo) -> None:
@@ -153,6 +175,7 @@ def finding_out(f: AIFinding, photo: Photo | None, viewer: User | None) -> dict:
         "obstacle_id": f.obstacle_id,
         "photo_url": photo_url(photo, viewer) if photo else None,
         "element": photo.element if photo else None,
+        "external": external_out(photo) if photo else None,
         "latitude": photo.latitude if photo else None, "longitude": photo.longitude if photo else None,
     }
 
@@ -173,6 +196,7 @@ def photo_out(db: Session, p: Photo, viewer: User | None) -> dict:
         "element": p.element, "element_label": ELEMENTS.get(p.element, "Другое"),
         "latitude": p.latitude, "longitude": p.longitude, "moderation_status": p.moderation_status,
         "can_manage": is_owner_or_admin(viewer, p.user_id), "created_at": p.created_at.isoformat(),
+        "external": external_out(p),
         "analysis": None if analysis is None else {
             "id": analysis.id, "model": analysis.model, "created_at": analysis.created_at.isoformat(),
             "accessibility_status": analysis.accessibility_status, "confidence": analysis.confidence,
@@ -190,6 +214,16 @@ def visible_photos(db: Session, building_id: str, viewer: User | None) -> list[d
                         .order_by(Photo.created_at.desc())).scalars()
     return [photo_out(db, p, viewer) for p in photos
             if p.moderation_status != "rejected" or is_owner_or_admin(viewer, p.user_id)]
+
+
+def nearby_street_photos(db: Session, building: Building, viewer: User | None) -> list[dict]:
+    """Street pictures taken near a place. Proximity does not make them evidence about it."""
+    out = []
+    for distance, faces, photo in street_photos_near(db, building.latitude, building.longitude):
+        item = photo_out(db, photo, viewer)
+        item.update(distance_m=distance, camera_faces_place=faces, can_manage=False)
+        out.append(item)
+    return out
 
 
 def evidence_levels(db: Session, buildings: list[Building]) -> dict[str, str]:
@@ -300,6 +334,10 @@ def delete_photo(photo_id: str, user: User = Depends(get_current_user), db: Sess
         raise HTTPException(status_code=404, detail="Фото не найдено.")
     if not is_owner_or_admin(user, p.user_id):
         raise HTTPException(status_code=403, detail="Удалить фото может только автор или администратор.")
+    if p.external_source:  # keep the record, otherwise the next scan would bring it back
+        p.moderation_status, p.moderation_note = "rejected", "скрыто администратором"
+        db.commit()
+        return {"ok": True, "hidden": True}
     delete_photo_records(db, p)
     db.commit()
     return {"ok": True}
@@ -307,7 +345,7 @@ def delete_photo(photo_id: str, user: User = Depends(get_current_user), db: Sess
 
 @router.get("/api/admin/photos", tags=["admin"])
 def admin_photos(status: str | None = None, admin: User = Depends(require_admin), db: Session = Depends(get_db)):
-    stmt = select(Photo).order_by(Photo.created_at.desc()).limit(200)
+    stmt = select(Photo).where(Photo.external_source.is_(None)).order_by(Photo.created_at.desc()).limit(200)
     if status:
         stmt = stmt.where(Photo.moderation_status == status)
     out = []
@@ -362,9 +400,7 @@ def _parse_findings(result: dict) -> list[dict]:
 @router.post("/api/photos/{photo_id}/analyze", tags=["ai"], dependencies=[Depends(rate_limit("ai", 12))])
 async def analyze_photo(photo_id: str, payload: AnalyzeRequest,
                         user: User = Depends(get_current_user), db: Session = Depends(get_db)):
-    """Send one stored photo to the AI service and keep every finding as pending."""
-    from . import main  # tests replace main.get_ai_client
-
+    """Send one photo to the AI service and keep every finding as pending."""
     p = db.get(Photo, photo_id)
     if p is None:
         raise HTTPException(status_code=404, detail="Фото не найдено.")
@@ -378,12 +414,22 @@ async def analyze_photo(photo_id: str, payload: AnalyzeRequest,
         AIFinding.photo_id == p.id, AIFinding.review_status == "confirmed")).first()
     if reviewed:
         raise HTTPException(status_code=409, detail="По этому фото уже есть подтверждённые выводы.")
-    path = photo_path(p)
-    if not path.is_file():
-        raise HTTPException(status_code=404, detail="Файл фотографии отсутствует.")
+    if p.external_source:
+        rules = policy(p.external_source)
+        if not rules.ai_allowed:
+            raise HTTPException(status_code=403, detail=f"Условия источника не разрешают AI-анализ. {rules.note}")
     try:
-        ai = await main.get_ai_client().analyze_image(
-            data=path.read_bytes(), filename="photo.jpg", content_type="image/jpeg", element=p.element)
+        if p.external_source:
+            data = await asyncio.to_thread(fetch_for_analysis, p)
+        else:
+            path = photo_path(p)
+            if not path.is_file():
+                raise HTTPException(status_code=404, detail="Файл фотографии отсутствует.")
+            data = path.read_bytes()
+        await run_analysis(db, p, data, user_id=user.id)
+    except SourceError as exc:
+        raise HTTPException(status_code=502, detail={
+            "message": f"Не удалось получить снимок у источника: {exc}", "photo_id": p.id}) from exc
     except AIServiceUnavailable as exc:
         raise HTTPException(status_code=503, detail={
             "ai_available": False, "photo_id": p.id,
@@ -391,16 +437,26 @@ async def analyze_photo(photo_id: str, payload: AnalyzeRequest,
             "reason": str(exc)[:300]}) from exc
     except AIServiceError as exc:
         raise HTTPException(status_code=502, detail={"message": str(exc)[:400], "photo_id": p.id}) from exc
+    db.refresh(p)
+    return photo_out(db, p, user)
 
+
+async def run_analysis(db: Session, p: Photo, data: bytes, user_id: str | None) -> None:
+    """Ask the AI service about one picture and store every finding as pending."""
+    from . import main  # tests replace main.get_ai_client
+
+    extra = {"store": False} if p.external_source else {}
+    ai = await main.get_ai_client().analyze_image(
+        data=data, filename="photo.jpg", content_type="image/jpeg", element=p.element, **extra)
     result = ai.get("result") or {}
     if not ai.get("ai_parsed", True):
-        raise HTTPException(status_code=502, detail={
-            "message": "Модель не вернула разбираемый ответ. Результат не сохранён.", "photo_id": p.id})
+        raise AIServiceError("Модель не вернула разбираемый ответ. Результат не сохранён.")
     findings = _parse_findings(result)
     if not findings:
-        raise HTTPException(status_code=502, detail={
-            "message": "AI-сервис не вернул признаки по фото (проверьте версию Inclusive Hub Maps).",
-            "photo_id": p.id})
+        raise AIServiceError("AI-сервис не вернул признаки по фото (проверьте версию Inclusive Hub Maps).")
+    if p.external_source and p.is_pano:
+        for item in findings:
+            item["limitations"] = [*item["limitations"], "панорамный снимок: искажения мешают оценке"][:10]
     # A repeated analysis replaces earlier unconfirmed output.
     for old in db.execute(select(AIFinding).where(AIFinding.photo_id == p.id)).scalars():
         db.delete(old)
@@ -409,7 +465,7 @@ async def analyze_photo(photo_id: str, payload: AnalyzeRequest,
         db.delete(old)
     now = _now()
     analysis = AIAnalysis(
-        building_id=p.building_id, entrance_id=p.entrance_id, photo_id=p.id, user_id=user.id,
+        building_id=p.building_id, entrance_id=p.entrance_id, photo_id=p.id, user_id=user_id,
         inclusive_hub_analysis_id=ai.get("id"), model=ai.get("model"),
         accessibility_status=result.get("accessibility_status", UNCERTAIN),
         confidence=float(result.get("confidence", 0.0) or 0.0),
@@ -421,11 +477,12 @@ async def analyze_photo(photo_id: str, payload: AnalyzeRequest,
                          entrance_id=p.entrance_id, model=ai.get("model"), analyzed_at=now,
                          review_status="pending", **item))
     db.add(Inspection(
-        building_id=p.building_id, entrance_id=p.entrance_id, inspector_user_id=user.id, inspected_at=now,
+        building_id=p.building_id, entrance_id=p.entrance_id, inspector_user_id=user_id, inspected_at=now,
         source="ai", summary="AI-анализ фото (ожидает проверки)",
         accessibility_status=analysis.accessibility_status, verified=False, ai_analysis_id=analysis.id))
-    db.commit(); db.refresh(p)
-    return photo_out(db, p, user)
+    if p.external_source:
+        p.ai_status, p.ai_error = "done", None
+    db.commit()
 
 
 # --------------------------------------------------------------------------
@@ -479,7 +536,14 @@ def review_finding(finding_id: str, payload: FindingReviewIn,
     if payload.decision == "confirm":
         if payload.value is None:
             raise HTTPException(status_code=422, detail="Укажите, что вы видите на фото: есть или нет.")
-        on_path = payload.on_path if payload.on_path is not None else bool(photo and photo.element in PATH_ELEMENTS)
+        external = photo.external_source if photo else None
+        # a street picture shows the camera position, so a person must say explicitly that it blocks the way
+        on_path = payload.on_path if payload.on_path is not None else bool(
+            photo and not external and photo.element in PATH_ELEMENTS)
+        if external and on_path and payload.value == "present" and not policy(external).routing_allowed:
+            raise HTTPException(status_code=422, detail=(
+                f"{policy(external).label}: условия источника не позволяют использовать снимок для маршрутов. "
+                "Подтвердите без метки на пути."))
         building = db.get(Building, f.building_id) if f.building_id else None
         if on_path and payload.value == "present":
             kind_name = payload.obstacle_type or (kind.obstacle_type if kind else None)

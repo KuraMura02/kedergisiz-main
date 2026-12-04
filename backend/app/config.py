@@ -50,6 +50,17 @@ class Settings(BaseSettings):
     external_routing_timeout_seconds: float = 8.0
     osm_tile_url: str = "https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
 
+    # --- Automatic collection of open geotagged photos (see app/imagery) ---
+    imagery_auto_scan: bool = True  # background scan of the city while the server runs
+    imagery_sources: str = "kartaview,panoramax,commons,mapillary"
+    imagery_scan_interval_hours: float = 6.0
+    imagery_refresh_days: int = 7  # an area is asked again only after this
+    imagery_auto_analyze: bool = True  # send permitted photos to the AI service automatically
+    imagery_ai_daily_limit: int = 20  # AI calls cost quota/money
+    imagery_user_agent: str = "KEDERGIZIS-accessibility-map/1.0 (accessibility mapping bot) httpx"
+    mapillary_access_token: str | None = None  # client token from mapillary.com/dashboard/developers
+    mapillary_ai_enabled: bool = False  # read https://www.mapillary.com/terms before enabling
+
     # --- Demo (synthetic, clearly marked) data; disable in production ---
     seed_demo_data: bool = False  # false also removes earlier demo rows at startup
 

@@ -2,6 +2,7 @@
 import { api, escapeHtml, isAuthed, getUser, setToken, setUser, getToken } from "./api.js";
 import { t, setLang, getLang } from "./i18n.js";
 import { EVIDENCE, evidenceChip, photoBlock, bindPhotoActions, initUpload, openUpload } from "./photos.js";
+import { initImagery, openPhoto } from "./imagery.js";
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
@@ -31,6 +32,11 @@ async function init() {
     getCenter: () => map.getCenter(),
     pickPoint: (done) => { pointCallback = done; setPickMode("photo"); },
     onDone: async (id) => { await refreshBuildings(); openBuilding(id); },
+  });
+  initImagery({
+    map, config, toast,
+    openCard: () => { const panel = $("#card"); panel.hidden = false; panel.scrollIntoView({ block: "nearest" }); return panel; },
+    routeTo: (lat, lng) => { setDest(lat, lng, "Точка снимка"); showRoutePanel(); },
   });
   loadOsmLayer();
   setInterval(watchRoute, 15000);
@@ -274,8 +280,15 @@ async function openBuilding(id) {
       <p class="muted footer-note">${t("notVerifiedNote")}</p>
 
       <h3>${t("photos")}</h3>
-      ${photos || `<p class="muted">Фотографий пока нет.</p>`}
+      ${photos || `<p class="muted">Нет фотографий этого объекта.</p>`}
       <button class="btn btn-primary btn-block" id="card-ai-upload" type="button">${t("checkEntranceAI")}</button>
+
+      <h3>Снимки улицы рядом</h3>
+      <p class="muted footer-note">Из открытых источников, до 60 м. Это не доказательство доступности объекта или его входа.</p>
+      ${(b.nearby_street_photos || []).length ? `<ul class="clean">${b.nearby_street_photos.map((p) => `<li>
+        <button class="btn btn-block" type="button" data-near="${p.id}">${p.url ? `<img class="near-thumb" src="${p.url}" alt="" loading="lazy">` : ""}
+        ${escapeHtml(p.external.label)} · ${p.distance_m} м${p.camera_faces_place === true ? " · камера в сторону объекта" : ""} · ${p.analysis ? "есть AI-анализ" : "без анализа"}</button></li>`).join("")}</ul>`
+        : `<p class="muted">Нет фотографий.</p>`}
 
       <h3>Препятствия, отмеченные у объекта</h3>
       ${barriers ? `<ul class="clean">${barriers}</ul>` : `<p class="muted">Информации нет.</p>`}
@@ -304,6 +317,7 @@ async function openBuilding(id) {
   $("#card-report").addEventListener("click", () => openReport(b.id, b.name));
   $("#card-save").addEventListener("click", () => savePlace(b));
   $("#card-ai-upload").addEventListener("click", () => openUpload(b.id));
+  $$("[data-near]", panel).forEach((btn) => btn.addEventListener("click", () => openPhoto(btn.dataset.near, true)));
   bindPhotoActions(panel, { toast, onChange: async () => { await refreshBuildings(); openBuilding(b.id); } });
   $$("[data-ent-route]", panel).forEach((btn) => btn.addEventListener("click", () => {
     const [lat, lng] = btn.dataset.entRoute.split(",").map(Number);

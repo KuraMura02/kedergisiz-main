@@ -19,6 +19,10 @@ DT = sa.DateTime(timezone=True)
 
 
 def upgrade() -> None:
+    # A database the app itself created (create_all, before Alembic was run) already has this schema;
+    # later revisions are idempotent and add whatever it lacks.
+    if sa.inspect(op.get_bind()).has_table("users"):
+        return
     op.create_table(
         "users",
         sa.Column("id", sa.String(36), primary_key=True),

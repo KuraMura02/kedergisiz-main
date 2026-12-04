@@ -94,6 +94,26 @@
       <!-- Building card -->
       <div class="panel card" id="card" hidden aria-live="polite"></div>
 
+      <!-- Photos from open sources -->
+      <div class="panel" id="img-panel" aria-label="Фото улиц из открытых источников">
+        <h2>Фото улиц из открытых источников</h2>
+        <label class="check"><input type="checkbox" id="img-toggle" checked> Показывать фото на карте</label>
+        <label class="check"><input type="checkbox" id="img-coverage"> Показывать покрытие (где есть фото и где нет)</label>
+        <ul class="clean footer-note" id="img-cover-summary"></ul>
+        <div class="field"><label for="img-source">Источник</label>
+          <select id="img-source"><option value="">все</option><option value="kartaview">KartaView</option><option value="mapillary">Mapillary</option><option value="panoramax">Panoramax</option><option value="commons">Wikimedia Commons</option></select></div>
+        <div class="field"><label for="img-feature">Фильтр по AI</label><select id="img-feature"></select></div>
+        <p class="footer-note" id="img-count" aria-live="polite"></p>
+        <details><summary>Список последних</summary><ul class="clean" id="img-list"></ul></details>
+        <ul class="clean footer-note" id="img-status"></ul>
+        <p class="muted footer-note" id="img-scan-state" role="status"></p>
+        <div class="row" id="img-admin" hidden>
+          <button class="btn" type="button" id="img-scan">Проверить источники</button>
+          <button class="btn" type="button" id="img-analyze">AI: ещё 5 фото</button>
+        </div>
+        <p class="muted footer-note">Точки: фиолетовые — AI что-то увидел (не проверено), зелёные — проверено человеком, оранжевые — без анализа, серые — признаков не отмечено.</p>
+      </div>
+
       <!-- Legend -->
       <div class="panel legend" aria-label="Легенда карты"><h2>Легенда</h2><div id="legend-body"></div></div>
 

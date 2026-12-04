@@ -38,22 +38,36 @@ function findingRow(f) {
   </li>`;
 }
 
+function sourceLine(x) {
+  const logo = x.source === "mapillary" ? "Mapillary" : x.label;
+  return `<p class="footer-note"><strong><a href="${escapeHtml(x.page_url)}" target="_blank" rel="noopener">${escapeHtml(logo)}</a></strong>
+    · автор: ${escapeHtml(x.author)} · <a href="${escapeHtml(x.license_url)}" target="_blank" rel="noopener">${escapeHtml(x.license)}</a>
+    <br>снято: ${x.captured_at ? new Date(x.captured_at).toLocaleDateString() : "дата неизвестна"}
+    · точность координат: ${x.position_accuracy_m != null ? `±${Math.round(x.position_accuracy_m)} м` : "неизвестна"}${x.is_pano ? " · панорама" : ""}</p>
+    ${x.provider_labels.length ? `<details><summary>Распознавание ${escapeHtml(x.label)} (не проверено)</summary><p class="footer-note">${x.provider_labels.map(escapeHtml).join(", ")}</p></details>` : ""}
+    ${x.routing_allowed ? "" : `<p class="muted footer-note">По условиям источника снимок не используется в маршрутах.</p>`}
+    ${x.ai_allowed ? "" : `<p class="muted footer-note">${escapeHtml(x.terms_note)}</p>`}
+    ${x.ai_error ? `<p class="muted footer-note">Последняя попытка анализа не удалась: ${escapeHtml(x.ai_error)}</p>` : ""}`;
+}
+
 export function photoBlock(p) {
   const a = p.analysis;
   const known = a ? a.findings.filter((f) => f.detection !== "unknown") : [];
   const unknown = a ? a.findings.filter((f) => f.detection === "unknown") : [];
+  const x = p.external;
+  const canAnalyze = p.can_manage && (!x || x.ai_allowed);
   return `<article class="photo-block" data-photo="${p.id}">
-    ${p.url ? `<a href="${p.url}" target="_blank" rel="noopener"><img src="${p.url}" alt="Фото: ${escapeHtml(p.element_label)}, загружено ${new Date(p.created_at).toLocaleDateString()}" loading="lazy"></a>`
+    ${p.url ? `<a href="${x ? escapeHtml(x.page_url) : p.url}" target="_blank" rel="noopener"><img src="${p.url}" alt="Фото: ${escapeHtml(p.element_label)}, загружено ${new Date(p.created_at).toLocaleDateString()}" loading="lazy"></a>`
       : `<p class="notice">Фото на модерации: изображение пока видно только автору и администратору.</p>`}
-    <p class="muted footer-note">${escapeHtml(p.element_label)} · ${new Date(p.created_at).toLocaleString()} · ${MODERATION[p.moderation_status] || ""}</p>
+    ${x ? sourceLine(x) : `<p class="muted footer-note">${escapeHtml(p.element_label)} · ${new Date(p.created_at).toLocaleString()} · ${MODERATION[p.moderation_status] || ""}</p>`}
     ${a ? `<p class="muted footer-note">Модель: ${escapeHtml(a.model || "—")} · анализ ${new Date(a.created_at).toLocaleString()}</p>
       <ul class="clean findings">${known.map(findingRow).join("") || "<li class='muted'>Уверенно определить по фото ничего не удалось.</li>"}</ul>
       ${unknown.length ? `<details><summary>Неизвестно (${unknown.length})</summary><ul class="clean findings">${unknown.map(findingRow).join("")}</ul></details>` : ""}
       ${(a.limitations || []).length ? `<details><summary>Ограничения анализа</summary><ul class="warnings">${a.limitations.map((x) => `<li>${escapeHtml(x)}</li>`).join("")}</ul></details>` : ""}`
       : `<p class="muted">AI-анализ этого фото не выполнялся.</p>`}
     ${p.can_manage ? `<div class="row">
-      <button class="btn" type="button" data-analyze="${p.id}">${a ? "Повторить анализ" : "Запустить AI-анализ"}</button>
-      <button class="btn btn-danger" type="button" data-delete-photo="${p.id}">Удалить фото</button></div>` : ""}
+      ${canAnalyze ? `<button class="btn" type="button" data-analyze="${p.id}">${a ? "Повторить анализ" : "Запустить AI-анализ"}</button>` : ""}
+      <button class="btn btn-danger" type="button" data-delete-photo="${p.id}">${x ? "Скрыть снимок" : "Удалить фото"}</button></div>` : ""}
   </article>`;
 }
 
@@ -66,8 +80,8 @@ export function bindPhotoActions(root, { onChange, toast }) {
     onChange();
   }));
   root.querySelectorAll("[data-delete-photo]").forEach((btn) => btn.addEventListener("click", async () => {
-    if (!confirm("Удалить фото и его непроверенный анализ? Это нельзя отменить.")) return;
-    try { await api.deletePhoto(btn.dataset.deletePhoto); toast("Фото удалено"); } catch (e) { toast(e.message); }
+    if (!confirm(btn.textContent.startsWith("Скрыть") ? "Скрыть этот снимок с карты?" : "Удалить фото и его непроверенный анализ? Это нельзя отменить.")) return;
+    try { const r = await api.deletePhoto(btn.dataset.deletePhoto); toast(r.hidden ? "Снимок скрыт" : "Фото удалено"); } catch (e) { toast(e.message); }
     onChange();
   }));
 }

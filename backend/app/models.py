@@ -12,7 +12,7 @@ from __future__ import annotations
 import uuid
 from datetime import datetime, timezone
 
-from sqlalchemy import JSON, Boolean, DateTime, Float, ForeignKey, Integer, String, Text, UniqueConstraint
+from sqlalchemy import JSON, Boolean, DateTime, Float, ForeignKey, Index, Integer, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from .db import Base
@@ -175,6 +175,28 @@ class Photo(Base):
 
     building: Mapped[Building | None] = relationship(back_populates="photos")
 
+    # --- photos collected automatically from open sources (no file of ours; see app.imagery) ---
+    external_source: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    external_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    source_url: Mapped[str | None] = mapped_column(String(1024), nullable=True)  # page of the original
+    thumb_url: Mapped[str | None] = mapped_column(Text, nullable=True)  # provider's preview
+    image_url: Mapped[str | None] = mapped_column(Text, nullable=True)
+    author: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    license: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    license_url: Mapped[str | None] = mapped_column(String(512), nullable=True)
+    captured_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    heading: Mapped[float | None] = mapped_column(Float, nullable=True)
+    is_pano: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    position_accuracy_m: Mapped[float | None] = mapped_column(Float, nullable=True)
+    street_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    street_distance_m: Mapped[float | None] = mapped_column(Float, nullable=True)
+    urls_refreshed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    ai_status: Mapped[str | None] = mapped_column(String(16), nullable=True)  # done|failed
+    ai_error: Mapped[str | None] = mapped_column(String(512), nullable=True)
+    external_labels: Mapped[list | None] = mapped_column(JSON(none_as_null=True), nullable=True)  # provider's own CV
+
+    __table_args__ = (Index("uq_photos_external", "external_source", "external_id", unique=True),)
+
 
 class AIAnalysis(Base):
     __tablename__ = "ai_analysis"
@@ -226,6 +248,25 @@ class AIFinding(Base):
     obstacle_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
 
     model_config = {"protected_namespaces": ()}
+
+
+class ImageryTile(Base):
+    """An area one photo source was asked about, so we neither repeat requests nor guess coverage."""
+
+    __tablename__ = "imagery_tiles"
+
+    id: Mapped[str] = mapped_column(String(96), primary_key=True)  # "<source>:<row>x<col>"
+    source: Mapped[str] = mapped_column(String(32), index=True)
+    south: Mapped[float] = mapped_column(Float)
+    west: Mapped[float] = mapped_column(Float)
+    north: Mapped[float] = mapped_column(Float)
+    east: Mapped[float] = mapped_column(Float)
+    checked_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+    status: Mapped[str] = mapped_column(String(16), default="ok")  # ok|error
+    found: Mapped[int] = mapped_column(Integer, default=0)
+    imported: Mapped[int] = mapped_column(Integer, default=0)
+    truncated: Mapped[bool] = mapped_column(Boolean, default=False)
+    error: Mapped[str | None] = mapped_column(String(512), nullable=True)
 
 
 class Route(Base):

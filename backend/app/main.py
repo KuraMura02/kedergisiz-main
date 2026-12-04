@@ -25,9 +25,11 @@ from . import __version__
 from .ai_client import AIServiceError, AIServiceUnavailable, get_ai_client
 from .config import get_settings
 from .db import get_db, init_db
-from .features import ELEMENTS, FEATURES, PATH_ELEMENTS
+from .features import ELEMENTS, FEATURES, PATH_ELEMENTS, STREET_WARNING_FEATURES
+from .imagery import api as imagery_api
+from .imagery import service as imagery_service
 from .maintenance import delete_building, purge_demo_data
-from .media import evidence_levels, log_change, photo_out, save_photo, visible_photos
+from .media import evidence_levels, log_change, nearby_street_photos, photo_out, save_photo, visible_photos
 from .media import router as media_router
 from .models import (
     ACCESSIBLE,
@@ -132,7 +134,17 @@ def startup() -> None:
                 logger.warning("Removed demo data: %s", removed)
     if settings.osm_auto_import and not (data_dir() / f"{settings.osm_region_name}.json.gz").exists():
         threading.Thread(target=_auto_import, daemon=True).start()
+    if settings.imagery_auto_scan:
+        app.state.imagery_worker = imagery_service.Worker(SessionLocal)
+        app.state.imagery_worker.start()
     logger.info("KEDERGІSІZ started.")
+
+
+@app.on_event("shutdown")
+def shutdown() -> None:
+    worker = getattr(app.state, "imagery_worker", None)
+    if worker:
+        worker.stop()
 
 
 def _auto_import() -> None:
@@ -143,6 +155,7 @@ def _auto_import() -> None:
 
 
 app.include_router(media_router)
+app.include_router(imagery_api.router)
 
 
 # --------------------------------------------------------------------------
@@ -242,6 +255,7 @@ def public_config():
         "obstacle_types": [{"type": k, "label": v.label, "positive": v.positive,
                             "temporary_days": v.ttl_days} for k, v in CATALOG.items()],
         "inclusive_hub_maps_configured": bool(settings.inclusive_hub_maps_url),
+        "features": [{"key": k, "label": v.label} for k, v in FEATURES.items()],
         "demo_data_note": ("Включены тестовые демонстрационные данные (is_demo)."
                            if settings.seed_demo_data else ""),
         "photo_elements": [{"key": k, "label": v, "on_path": k in PATH_ELEMENTS} for k, v in ELEMENTS.items()],
@@ -362,6 +376,7 @@ def building_detail(building_id: str, user: User | None = Depends(get_optional_u
         **summary,
         description=b.description, contact_note=b.contact_note,
         organization=org, entrances=entrances, photos=photos,
+        nearby_street_photos=nearby_street_photos(db, b, user),
         latest_ai=AIAnalysisOut.model_validate(latest_ai).model_dump(mode="json") if latest_ai else None,
         barriers=barriers,
     )
@@ -511,12 +526,16 @@ def _warn_pending_findings(db: Session, route: Route) -> None:
     """Unreviewed AI findings never change a path, but the traveller is told they exist."""
     if route.profile == "car" or not route.geometry:
         return
-    points = db.execute(
-        select(Photo.id, Photo.latitude, Photo.longitude).join(AIFinding, AIFinding.photo_id == Photo.id)
+    rows = db.execute(
+        select(Photo.id, Photo.latitude, Photo.longitude, Photo.element, Photo.external_source, AIFinding.feature)
+        .join(AIFinding, AIFinding.photo_id == Photo.id)
         .where(AIFinding.review_status == "pending", AIFinding.detection == "detected",
                AIFinding.feature.in_([k for k, v in FEATURES.items() if not v.positive]),
                Photo.element.in_(PATH_ELEMENTS), Photo.moderation_status != "rejected",
-               Photo.latitude.is_not(None)).distinct()).all()
+               Photo.latitude.is_not(None))).all()
+    points = {(pid, lat, lng) for pid, lat, lng, element, source, feature in rows
+              if (element != "street" or feature in STREET_WARNING_FEATURES)
+              and (source is None or imagery_service.policy(source).routing_allowed)}
     segments = list(zip(route.geometry, route.geometry[1:]))
     near = [pid for pid, lat, lng in points
             if any(project_on_segment(lat, lng, tuple(a), tuple(b))[0] <= 30 for a, b in segments)]

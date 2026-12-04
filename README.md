@@ -27,6 +27,29 @@ Photos and the database are local runtime data and are **not** in Git.
 For AI analysis run the second service (`inclusive-hub-maps`) with `GEMINI_API_KEY` set:
 `uvicorn app.main:app --port 8000`. Without it, photos are saved and the site says analysis is unavailable.
 
+## Automatic photo collection
+
+While the server runs it scans the city (`OSM_REGION_BBOX`) on open sources, re-asking an area only after
+`IMAGERY_REFRESH_DAYS`. It keeps metadata, a link to the original, author and licence; pictures are not mirrored.
+Permitted photos are sent to the AI service automatically (`IMAGERY_AI_DAILY_LIMIT`, default 20 per day).
+
+    cd backend
+    ../.venv/Scripts/python -m app.imagery scan          # collect now (KartaView takes ~20 minutes the first time)
+    ../.venv/Scripts/python -m app.imagery analyze --limit 5
+    ../.venv/Scripts/python -m app.imagery status
+
+Measured coverage of Kyzylorda on 2026-12-04: KartaView 0 (520 of 520 areas asked), Panoramax 0,
+Wikimedia Commons 11 free-licensed photos, Mapillary **not measured** (needs a token).
+
+**Mapillary token:** sign in at https://www.mapillary.com/dashboard/developers → "Register application" →
+copy the *Client Token* (`MLY|…`) into the `MAPILLARY_ACCESS_TOKEN` environment variable (never into Git),
+restart. Mapillary Terms §5.1 forbid use for navigation or route guidance, so its photos never affect routes.
+AI on Mapillary photos stays off until you read the terms and set `MAPILLARY_AI_ENABLED=true`.
+Its terms also require showing the Mapillary logo; add the official logo before a public launch.
+
+A street photo is never treated as proof about a building. A confirmed finding creates a route obstacle only
+when an administrator explicitly ticks «это на пути».
+
 ## Photos and AI analysis
 
 1. Sign in, press «Добавить новое место» (or open an existing one).

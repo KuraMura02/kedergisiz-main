@@ -222,6 +222,7 @@ class BuildingDetail(BuildingSummary):
     organization: OrganizationOut | None = None
     entrances: list[EntranceOut] = []
     photos: list[dict] = []
+    nearby_street_photos: list[dict] = []  # context only, not evidence about this place
     latest_ai: dict | None = None
     barriers: list[dict] = []
 

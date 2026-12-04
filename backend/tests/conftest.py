@@ -14,6 +14,8 @@ os.environ["OSM_AUTO_IMPORT"] = "false"
 os.environ["OSM_DATA_DIR"] = "tests/no-such-dir"
 os.environ["DATABASE_URL"] = "sqlite:///:memory:"
 os.environ["ENVIRONMENT"] = "development"
+os.environ["IMAGERY_AUTO_SCAN"] = "false"
+os.environ["MAPILLARY_ACCESS_TOKEN"] = ""
 
 from app.db import Base, get_db  # noqa: E402
 from app.main import app  # noqa: E402

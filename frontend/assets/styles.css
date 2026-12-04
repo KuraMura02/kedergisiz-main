@@ -262,3 +262,6 @@ progress { width: 100%; height: 12px; accent-color: var(--accent); margin-bottom
 
 .modal-backdrop { z-index: 2000; } /* above Leaflet controls */
 .toast { z-index: 2100; }
+.near-thumb { width: 64px; height: 44px; object-fit: cover; border-radius: 6px; vertical-align: middle; margin-right: 8px; }
+#img-status li { padding: 4px 0; border-bottom: 1px solid var(--line); }
+#img-list li { margin-bottom: 4px; }

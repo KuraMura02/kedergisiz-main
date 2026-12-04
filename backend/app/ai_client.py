@@ -48,10 +48,13 @@ class InclusiveHubMapsClient:
             raise AIServiceUnavailable(f"AI service health check failed: {type(exc).__name__}") from exc
 
     async def analyze_image(self, *, data: bytes, filename: str, content_type: str,
-                            element: str = "other") -> dict:
+                            element: str = "other", store: bool = True) -> dict:
+        form = {"element": element}
+        if not store:  # pictures from external sources are not to be kept by the AI service
+            form["store"] = "false"
         return await self._post("/api/analyze-image",
                                 {"file": (filename, data, content_type or "application/octet-stream")},
-                                self.timeout, {"element": element})
+                                self.timeout, form)
 
     async def _post(self, path: str, files, timeout: float, form: dict) -> dict:
         url = f"{self.base_url}{path}"

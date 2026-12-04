@@ -31,6 +31,8 @@ FEATURES: dict[str, Feature] = {
     "high_threshold": Feature("Высокий порог", entrance_key="high_threshold", obstacle_type="other"),
     "crossing": Feature("Пешеходный переход", positive=True),
     "tactile_paving": Feature("Тактильная плитка", positive=True, entrance_key="tactile_paving"),
+    "sidewalk": Feature("Тротуар", positive=True),
+    "entrance": Feature("Вход в здание", positive=True),
 }
 
 # What the photo shows. Path elements may become obstacles that routes avoid;
@@ -41,9 +43,12 @@ ELEMENTS: dict[str, str] = {
     "sidewalk": "Тротуар",
     "crossing": "Переход",
     "interior": "Помещение",
+    "street": "Снимок улицы",
     "other": "Другое",
 }
-PATH_ELEMENTS = {"sidewalk", "crossing"}
+PATH_ELEMENTS = {"sidewalk", "crossing", "street"}
+# On a general street picture only these say something about the way itself.
+STREET_WARNING_FEATURES = {"high_kerb", "sidewalk_damage", "path_obstacle", "narrow_passage"}
 
 DETECTIONS = ("detected", "not_detected", "unknown")
 DETECTION_LABELS = {"detected": "Обнаружено", "not_detected": "На фото не видно", "unknown": "Неизвестно"}
