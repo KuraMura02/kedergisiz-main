@@ -19,7 +19,7 @@ ENV FRONTEND_DIR=/app/frontend \
     PHOTO_STORAGE_DIR=/app/backend/storage/photos \
     DATABASE_URL=sqlite:///./kedergisiz.db
 
-RUN mkdir -p /app/backend/storage/photos /app/backend/data && chown -R app:app /app
+RUN mkdir -p /app/backend/storage/photos /app/backend/data/osm && chown -R app:app /app
 USER app
 
 ENV PORT=8000

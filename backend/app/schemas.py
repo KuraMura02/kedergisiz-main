@@ -7,6 +7,7 @@ from datetime import datetime
 from pydantic import BaseModel, EmailStr, Field, field_validator
 
 from .models import REPORT_CATEGORIES, REPORT_STATUSES
+from .obstacle_catalog import CATALOG
 
 # ---------- auth ----------
 
@@ -133,6 +134,69 @@ class PhotoOut(BaseModel):
     model_config = {"from_attributes": True}
 
 
+class PlaceIn(BaseModel):
+    name: str = Field(min_length=2, max_length=255)
+    latitude: float = Field(ge=-90, le=90)
+    longitude: float = Field(ge=-180, le=180)
+    address: str | None = Field(default=None, max_length=512)
+    category: str | None = Field(default=None, max_length=64)
+
+    @field_validator("name")
+    @classmethod
+    def _name(cls, v: str) -> str:
+        if len(v.strip()) < 2:
+            raise ValueError("name is required")
+        return v
+
+
+class AnalyzeRequest(BaseModel):
+    consent: bool = False  # the user agrees to send the photo to the external AI service
+
+
+class PhotoModerationIn(BaseModel):
+    decision: str
+    note: str | None = Field(default=None, max_length=512)
+
+    @field_validator("decision")
+    @classmethod
+    def _decision(cls, v: str) -> str:
+        if v not in {"approved", "rejected"}:
+            raise ValueError("decision must be 'approved' or 'rejected'")
+        return v
+
+
+class FindingReviewIn(BaseModel):
+    decision: str  # confirm | reject
+    value: str | None = None  # present | absent — what the reviewer sees
+    on_path: bool | None = None  # true: a street obstacle that routing must consider
+    obstacle_type: str | None = None
+    latitude: float | None = Field(default=None, ge=-90, le=90)
+    longitude: float | None = Field(default=None, ge=-180, le=180)
+    entrance_status: str | None = None
+    note: str | None = Field(default=None, max_length=500)
+
+    @field_validator("decision")
+    @classmethod
+    def _decision(cls, v: str) -> str:
+        if v not in {"confirm", "reject"}:
+            raise ValueError("decision must be 'confirm' or 'reject'")
+        return v
+
+    @field_validator("value")
+    @classmethod
+    def _value(cls, v: str | None) -> str | None:
+        if v not in {None, "present", "absent"}:
+            raise ValueError("value must be 'present' or 'absent'")
+        return v
+
+    @field_validator("entrance_status")
+    @classmethod
+    def _entrance_status(cls, v: str | None) -> str | None:
+        if v not in {None, "accessible", "partially_accessible", "inaccessible", "uncertain"}:
+            raise ValueError("unknown entrance_status")
+        return v
+
+
 class BuildingSummary(BaseModel):
     id: str
     name: str
@@ -147,6 +211,7 @@ class BuildingSummary(BaseModel):
     contact_phone: str | None = None
     organization_name: str | None = None
     is_demo: bool
+    evidence: str = "none"  # confirmed | ai_pending | user_pending | none
 
     model_config = {"from_attributes": True}
 
@@ -156,7 +221,7 @@ class BuildingDetail(BuildingSummary):
     contact_note: str | None = None
     organization: OrganizationOut | None = None
     entrances: list[EntranceOut] = []
-    photos: list[PhotoOut] = []
+    photos: list[dict] = []
     latest_ai: dict | None = None
     barriers: list[dict] = []
 
@@ -198,8 +263,8 @@ class AIReviewIn(BaseModel):
 
 
 class RoutePoint(BaseModel):
-    lat: float
-    lng: float
+    lat: float = Field(ge=-90, le=90)
+    lng: float = Field(ge=-180, le=180)
     name: str | None = None
 
 
@@ -207,13 +272,16 @@ class RouteRequest(BaseModel):
     origin: RoutePoint
     destination: RoutePoint
     destination_building_id: str | None = None
-    profile: str = "wheelchair"  # wheelchair | reduced_mobility
+    profile: str = "wheelchair"  # car | foot | wheelchair | reduced_mobility
+    strict: bool = False  # also forbid passing unverified blocking obstacles
     language: str = "ru"
 
     @field_validator("profile")
     @classmethod
     def _profile(cls, v: str) -> str:
-        return v if v in {"wheelchair", "reduced_mobility"} else "wheelchair"
+        if v not in {"car", "foot", "wheelchair", "reduced_mobility"}:
+            raise ValueError("profile must be car, foot, wheelchair or reduced_mobility")
+        return v
 
 
 class RouteSegmentOut(BaseModel):
@@ -253,9 +321,37 @@ class RouteOut(BaseModel):
     geometry: list[list[float]]
     base_provider: str | None = None
     segments: list[RouteSegmentOut] = []
+    status: str = "ok"  # ok | has_barriers | external | unavailable
+    data_coverage: float | None = None  # share of length with known surface/wheelchair data
+    reasons: list[str] = []
+    steps: list[dict] = []
+    comparison: dict | None = None
+    barriers: list[dict] = []
     created_at: datetime
 
     model_config = {"from_attributes": True}
+
+
+# ---------- obstacles ----------
+
+
+class ObstacleIn(BaseModel):
+    latitude: float = Field(ge=-90, le=90)
+    longitude: float = Field(ge=-180, le=180)
+    type: str
+    description: str | None = Field(default=None, max_length=500)
+    building_id: str | None = None
+
+    @field_validator("type")
+    @classmethod
+    def _type(cls, v: str) -> str:
+        if v not in CATALOG:
+            raise ValueError(f"type must be one of {sorted(CATALOG)}")
+        return v
+
+
+class ObstacleVoteIn(BaseModel):
+    still_there: bool
 
 
 # ---------- reports ----------

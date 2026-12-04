@@ -11,10 +11,10 @@ const I18N = {
     filterInaccessible: "Недоступные",
     filterUncertain: "Не проверено",
     buildRoute: "Построить доступный маршрут",
-    checkEntranceAI: "Проверить вход с помощью AI",
+    checkEntranceAI: "Загрузить фото для AI-анализа",
     reports: "Обращения",
     saved: "Сохранённые",
-    profile: "Кабинет",
+    cabinet: "Кабинет",
     admin: "Админ-панель",
     login: "Войти",
     logout: "Выйти",
@@ -32,7 +32,7 @@ const I18N = {
     unverified: "Не проверено человеком",
     demo: "Тестовые данные",
     // building card
-    name: "Название", address: "Адрес", status: "Статус доступности", photos: "Фото входа",
+    name: "Название", address: "Адрес", status: "Статус доступности", photos: "Фотографии и AI-анализ",
     barriers: "Обнаруженные препятствия", lastChecked: "Дата последней проверки", source: "Источник",
     aiReport: "Отчёт AI", contact: "Контакт организации", noContact: "Контакт не подтверждён",
     reportProblem: "Сообщить о проблеме", savePlace: "Сохранить объект", saved_ok: "Сохранено",
@@ -63,7 +63,8 @@ const I18N = {
     notSentToAkimat: "Обращение зарегистрировано в системе KEDERGІSІZ. Мы не заявляем отправку в акимат без реальной интеграции.",
     // misc
     loading: "Загрузка…", error: "Ошибка", close: "Закрыть", noResults: "Ничего не найдено",
-    demoNote: "Часть объектов — тестовые демонстрационные данные.",
+    demoNote: "",
+    lineKnown: "Маршрут: есть данные об участке", lineUnknown: "Маршрут: данных нет (пунктир)", lineBarrier: "Маршрут: препятствие",
   },
   // Kazakh skeleton — architecture ready; falls back to Russian for missing keys.
   kk: { appName: "KEDERGІSІZ AI", search: "Іздеу", login: "Кіру", logout: "Шығу", reports: "Өтініштер", close: "Жабу" },

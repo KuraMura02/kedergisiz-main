@@ -41,27 +41,34 @@ export const api = {
 
   // buildings
   buildings: (params = {}) => request("/api/buildings?" + new URLSearchParams(clean(params)).toString(), { auth: false }),
-  building: (id) => request(`/api/buildings/${id}`, { auth: false }),
+  building: (id) => request(`/api/buildings/${id}`),
   entrances: (id) => request(`/api/buildings/${id}/entrances`, { auth: false }),
   addEntrance: (id, b) => request(`/api/buildings/${id}/entrances`, { method: "POST", body: b }),
   obstacles: (params = {}) => request("/api/obstacles?" + new URLSearchParams(clean(params)).toString(), { auth: false }),
-  uploadBuildingPhoto: (id, file, caption) => { const f = new FormData(); f.append("file", file); if (caption) f.append("caption", caption); return request(`/api/buildings/${id}/photos`, { method: "POST", form: f }); },
+  addPlace: (b) => request("/api/places", { method: "POST", body: b }),
+  uploadPhotos: (id, files, fields = {}) => { const f = new FormData(); files.forEach((x) => f.append("files", x)); for (const [k, v] of Object.entries(fields)) if (v != null && v !== "") f.append(k, v); return request(`/api/buildings/${id}/photos`, { method: "POST", form: f }); },
+  analyzePhoto: (id) => request(`/api/photos/${id}/analyze`, { method: "POST", body: { consent: true } }),
+  deletePhoto: (id) => request(`/api/photos/${id}`, { method: "DELETE" }),
+  osmFeatures: () => request("/api/osm/features", { auth: false }),
+
+  createObstacle: (b) => request("/api/obstacles", { method: "POST", body: b }),
+  voteObstacle: (id, still_there) => request(`/api/obstacles/${id}/confirm`, { method: "POST", body: { still_there } }),
+  routingStatus: () => request("/api/routing/status", { auth: false }),
 
   // AI
-  analyzeImage: (file, extra = {}) => { const f = new FormData(); f.append("file", file); for (const [k, v] of Object.entries(extra)) if (v != null) f.append(k, v); return request("/api/ai/analyze", { method: "POST", form: f }); },
   aiAnalysis: (id) => request(`/api/ai/analyses/${id}`),
 
   // routing
   buildRoute: (b) => request("/api/routes", { method: "POST", body: b }),
   routeHistory: () => request("/api/routes/history"),
-  route: (id) => request(`/api/routes/${id}`, { auth: false }),
+  route: (id) => request(`/api/routes/${id}`),
 
   // reports
   reportCategories: () => Promise.resolve(null), // from /api/config
   createReport: (b) => request("/api/reports", { method: "POST", body: b }),
   createReportWithPhoto: (f, fields) => { const fd = new FormData(); fd.append("file", f); for (const [k, v] of Object.entries(fields)) if (v != null && v !== "") fd.append(k, v); return request("/api/reports/with-photo", { method: "POST", form: fd }); },
   addReportPhoto: (id, file) => { const fd = new FormData(); fd.append("file", file); return request(`/api/reports/${id}/photo`, { method: "POST", form: fd }); },
-  report: (number) => request(`/api/reports/${number}`, { auth: false }),
+  report: (number) => request(`/api/reports/${number}`),
   myReports: () => request("/api/me/reports"),
   myPhotos: () => request("/api/me/photos"),
 
@@ -81,7 +88,13 @@ export const api = {
   adminReportStatus: (id, b) => request(`/api/admin/reports/${id}/status`, { method: "POST", body: b }),
   adminObstacles: () => request("/api/admin/obstacles"),
   adminDeleteObstacle: (id) => request(`/api/admin/obstacles/${id}`, { method: "DELETE" }),
+  adminVerifyObstacle: (id) => request(`/api/admin/obstacles/${id}/verify`, { method: "POST" }),
+  adminReportObstacle: (id) => request(`/api/admin/reports/${id}/obstacle`, { method: "POST" }),
   adminResolveObstacle: (id) => request(`/api/admin/obstacles/${id}/resolve`, { method: "POST" }),
+  adminPhotos: (status) => request("/api/admin/photos" + (status ? `?status=${status}` : "")),
+  adminModeratePhoto: (id, b) => request(`/api/admin/photos/${id}/moderate`, { method: "POST", body: b }),
+  adminFindings: (status = "pending") => request(`/api/admin/findings?status=${status}`),
+  adminReviewFinding: (id, b) => request(`/api/admin/findings/${id}/review`, { method: "POST", body: b }),
   adminBarrierStats: () => request("/api/admin/stats/barriers"),
   adminChanges: () => request("/api/admin/accessibility-changes"),
 };

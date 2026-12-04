@@ -82,7 +82,7 @@ async function loadRoutes() {
     const items = await api.routeHistory();
     $("#routes-list").innerHTML = items.length ? `<ul class="clean">${items.map((r) => `
       <li><strong>${escapeHtml(r.destination_name || "Маршрут")}</strong>
-        <div class="muted">${Math.round(r.distance_m)} м · ${r.accessible === "true" ? "доступен" : r.accessible === "false" ? "недоступен" : "неизвестно"} · ${r.fully_verified ? "проверен" : "не проверен полностью"}</div>
+        <div class="muted">${Math.round(r.distance_m)} м · ${{ ok: "известных препятствий нет", has_barriers: "есть препятствия", external: "без учёта коляски", unavailable: "не построен" }[r.status] || "—"} · ${r.fully_verified ? "проверен" : "не проверен полностью"}</div>
         <div class="muted footer-note">${new Date(r.created_at).toLocaleString()}</div></li>`).join("")}</ul>` : `<p class="muted">Пока пусто.</p>`;
   } catch (e) { $("#routes-list").innerHTML = `<p class="muted">${escapeHtml(e.message)}</p>`; }
 }

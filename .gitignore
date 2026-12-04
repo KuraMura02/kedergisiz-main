@@ -7,6 +7,12 @@ venv/
 *.db
 *.sqlite3
 node_modules/
+# runtime data stays out of Git; the small OpenStreetMap extract is committed on purpose
+backend/data/*
+!backend/data/osm/
+backend/data/osm/*
+!backend/data/osm/*.json.gz
+!backend/data/osm/README.md
 storage/photos/*
 !storage/photos/.gitkeep
 backend/storage/photos/*

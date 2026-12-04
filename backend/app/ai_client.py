@@ -47,15 +47,17 @@ class InclusiveHubMapsClient:
         except (httpx.HTTPError, ValueError) as exc:
             raise AIServiceUnavailable(f"AI service health check failed: {type(exc).__name__}") from exc
 
-    async def analyze_image(self, *, data: bytes, filename: str, content_type: str) -> dict:
-        url = f"{self.base_url}/api/analyze-image"
+    async def analyze_image(self, *, data: bytes, filename: str, content_type: str,
+                            element: str = "other") -> dict:
+        return await self._post("/api/analyze-image",
+                                {"file": (filename, data, content_type or "application/octet-stream")},
+                                self.timeout, {"element": element})
+
+    async def _post(self, path: str, files, timeout: float, form: dict) -> dict:
+        url = f"{self.base_url}{path}"
         try:
-            async with httpx.AsyncClient(timeout=self.timeout) as client:
-                resp = await client.post(
-                    url,
-                    headers=self._headers(),
-                    files={"file": (filename, data, content_type or "application/octet-stream")},
-                )
+            async with httpx.AsyncClient(timeout=timeout) as client:
+                resp = await client.post(url, headers=self._headers(), files=files, data=form)
         except httpx.HTTPError as exc:
             raise AIServiceUnavailable(f"AI service unreachable: {type(exc).__name__}") from exc
         if resp.status_code == 503:

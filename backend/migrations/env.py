@@ -8,6 +8,7 @@ from logging.config import fileConfig
 from alembic import context
 from sqlalchemy import engine_from_config, pool
 
+from app.config import get_settings
 from app.db import Base
 from app import models  # noqa: F401  (register models)
 
@@ -17,9 +18,11 @@ if config.config_file_name is not None:
     fileConfig(config.config_file_name)
 
 # env var wins (Railway PostgreSQL)
-url = os.environ.get("DATABASE_URL") or config.get_main_option("sqlalchemy.url")
+url = config.get_main_option("sqlalchemy.url")
+if os.environ.get("DATABASE_URL"):
+    url = get_settings().database_url  # normalises postgres:// to the psycopg driver
 if url:
-    config.set_main_option("sqlalchemy.url", url)
+    config.set_main_option("sqlalchemy.url", url.replace("%", "%%"))
 
 target_metadata = Base.metadata
 

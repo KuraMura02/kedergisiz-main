@@ -165,6 +165,12 @@ class Photo(Base):
     source: Mapped[str] = mapped_column(String(32), default="user")
     exif_stripped: Mapped[bool] = mapped_column(Boolean, default=True)
     is_demo: Mapped[bool] = mapped_column(Boolean, default=False)
+    element: Mapped[str] = mapped_column(String(32), default="other", server_default="other")  # what is shown
+    latitude: Mapped[float | None] = mapped_column(Float, nullable=True)  # where, if the user marked it
+    longitude: Mapped[float | None] = mapped_column(Float, nullable=True)
+    moderation_status: Mapped[str] = mapped_column(String(16), default="pending", server_default="pending")
+    moderation_note: Mapped[str | None] = mapped_column(String(512), nullable=True)
+    content_sha256: Mapped[str | None] = mapped_column(String(64), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
 
     building: Mapped[Building | None] = relationship(back_populates="photos")
@@ -195,6 +201,33 @@ class AIAnalysis(Base):
     model_config = {"protected_namespaces": ()}
 
 
+class AIFinding(Base):
+    """One visible feature reported by the model for one photo, plus the human decision."""
+
+    __tablename__ = "ai_findings"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    analysis_id: Mapped[str] = mapped_column(ForeignKey("ai_analysis.id", ondelete="CASCADE"), index=True)
+    photo_id: Mapped[str] = mapped_column(ForeignKey("photos.id", ondelete="CASCADE"), index=True)
+    building_id: Mapped[str | None] = mapped_column(ForeignKey("buildings.id"), nullable=True, index=True)
+    entrance_id: Mapped[str | None] = mapped_column(ForeignKey("entrances.id"), nullable=True)
+    feature: Mapped[str] = mapped_column(String(48))
+    detection: Mapped[str] = mapped_column(String(16), default=TRI_UNKNOWN)  # detected|not_detected|unknown
+    confidence: Mapped[float] = mapped_column(Float, default=0.0)
+    description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    limitations: Mapped[list] = mapped_column(JSON, default=list)
+    model: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    analyzed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+    review_status: Mapped[str] = mapped_column(String(16), default="pending", index=True)  # pending|confirmed|rejected
+    confirmed_value: Mapped[str | None] = mapped_column(String(16), nullable=True)  # present|absent
+    reviewed_by: Mapped[str | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    review_note: Mapped[str | None] = mapped_column(String(512), nullable=True)
+    obstacle_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+
+    model_config = {"protected_namespaces": ()}
+
+
 class Route(Base):
     __tablename__ = "routes"
 
@@ -218,6 +251,8 @@ class Route(Base):
     warnings: Mapped[list] = mapped_column(JSON, default=list)
     geometry: Mapped[list] = mapped_column(JSON, default=list)  # [[lat,lng],...]
     base_provider: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    status: Mapped[str] = mapped_column(String(16), default="ok")  # ok|has_barriers|external|unavailable
+    details: Mapped[dict | None] = mapped_column(JSON, nullable=True, default=dict)  # coverage, steps, reasons
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
 
     segments: Mapped[list["RouteSegment"]] = relationship(back_populates="route", cascade="all, delete-orphan")
@@ -266,6 +301,23 @@ class Obstacle(Base):
     reported_by: Mapped[str | None] = mapped_column(ForeignKey("users.id"), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
     resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)  # temporary ones
+    last_confirmed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    confirm_count: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    gone_count: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+
+
+class ObstacleConfirmation(Base):
+    """One community vote per user: is the obstacle still there?"""
+
+    __tablename__ = "obstacle_confirmations"
+    __table_args__ = (UniqueConstraint("obstacle_id", "user_id", name="uq_confirm_obstacle_user"),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    obstacle_id: Mapped[str] = mapped_column(ForeignKey("obstacles.id", ondelete="CASCADE"), index=True)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id"), index=True)
+    still_there: Mapped[bool] = mapped_column(Boolean)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
 
 
 REPORT_CATEGORIES = (

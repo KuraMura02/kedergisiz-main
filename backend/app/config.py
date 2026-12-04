@@ -3,8 +3,13 @@
 from __future__ import annotations
 
 from functools import lru_cache
+from pathlib import Path
 
+from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+BACKEND_DIR = Path(__file__).resolve().parents[1]
 
 
 class Settings(BaseSettings):
@@ -15,7 +20,7 @@ class Settings(BaseSettings):
     debug: bool = False
 
     # Database: PostgreSQL in production; SQLite for local dev.
-    database_url: str = "sqlite:///./kedergisiz.db"
+    database_url: str = Field(default="sqlite:///./kedergisiz.db", validate_default=True)
 
     # Auth
     jwt_secret: str = "change-me-in-production"
@@ -30,17 +35,29 @@ class Settings(BaseSettings):
     # --- Maps ---
     maps_provider: str = "osm"  # osm | google
     google_maps_api_key: str | None = None  # optional; frontend-only key, env-provided
-    map_default_center_lat: float = 45.8801  # Kyzylorda
-    map_default_center_lng: float = 63.8717
+    map_default_center_lat: float = 44.8427  # Kyzylorda
+    map_default_center_lng: float = 65.5036
     map_default_zoom: int = 13
 
-    # --- Routing ---
-    osrm_base_url: str = "https://router.project-osrm.org"
-    osrm_timeout_seconds: float = 8.0
-    osrm_enabled: bool = True
+    # --- Routing (own graph from an OpenStreetMap extract; external fallback) ---
+    osm_data_dir: str = "data/osm"  # relative to backend/
+    osm_region_name: str = "kyzylorda"
+    osm_region_bbox: str = "44.78,65.40,44.90,65.62"  # south,west,north,east
+    osm_auto_import: bool = False  # download the region at startup if missing
+    overpass_url: str = "https://overpass-api.de/api/interpreter"
+    external_routing_enabled: bool = True  # FOSSGIS car/foot; does not model wheelchairs
+    external_routing_url: str = "https://routing.openstreetmap.de"
+    external_routing_timeout_seconds: float = 8.0
+    osm_tile_url: str = "https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
+
+    # --- Demo (synthetic, clearly marked) data; disable in production ---
+    seed_demo_data: bool = False  # false also removes earlier demo rows at startup
+
+    # --- Rate limiting (per client IP and action; 0 disables) ---
+    rate_limit_enabled: bool = True
 
     # --- Uploads ---
-    photo_storage_dir: str = "./storage/photos"
+    photo_storage_dir: str = Field(default="./storage/photos", validate_default=True)
     max_file_size_bytes: int = 10 * 1024 * 1024
     max_image_dimension: int = 2048
 
@@ -49,6 +66,27 @@ class Settings(BaseSettings):
 
     # --- Static frontend ---
     frontend_dir: str = ""  # if set, served at /
+
+    @field_validator("database_url")
+    @classmethod
+    def _driver(cls, v: str) -> str:
+        """Railway & co give postgres:// URLs; we ship the psycopg (v3) driver."""
+        if v.startswith("sqlite:///./"):  # same database whatever directory the app is started from
+            return "sqlite:///" + (BACKEND_DIR / v[len("sqlite:///./"):]).as_posix()
+        for prefix in ("postgresql://", "postgres://"):
+            if v.startswith(prefix):
+                return "postgresql+psycopg://" + v[len(prefix):]
+        return v
+
+    @field_validator("photo_storage_dir")
+    @classmethod
+    def _photo_dir(cls, v: str) -> str:
+        return v if Path(v).is_absolute() else str((BACKEND_DIR / v).resolve())
+
+    def check_production_secrets(self) -> None:
+        weak = self.jwt_secret.startswith("change-me") or len(self.jwt_secret) < 32
+        if self.environment.lower() == "production" and weak:
+            raise RuntimeError("Set a random JWT_SECRET (32+ characters) before running in production.")
 
     @property
     def cors_origins_list(self) -> list[str]:

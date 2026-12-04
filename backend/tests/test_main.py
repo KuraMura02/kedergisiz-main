@@ -1,24 +1,6 @@
-"""End-to-end backend tests. AI service mocked; no real Gemini."""
+"""End-to-end backend tests. No network. Photos and AI are covered in test_photos.py."""
 
 import json
-
-from app.main import app
-
-FAKE_AI = {
-    "id": "hub-123", "model": "gemini-test",
-    "result": {
-        "accessibility_status": "inaccessible", "confidence": 0.8,
-        "detected_barriers": [{"type": "stairs_without_ramp", "severity": "high", "description": "Лестница без пандуса"}],
-        "features": {"ramp": False, "stairs": True, "handrails": False, "high_threshold": "unknown", "entrance_obstructed": False},
-        "recommendations": [], "alternative_entrance_visible": False, "limitations": [],
-    },
-}
-
-
-class FakeAI:
-    async def health(self): return {"status": "ok"}
-    async def analyze_image(self, *, data, filename, content_type): return FAKE_AI
-
 
 def first_building(client, contains=""):
     items = client.get("/api/buildings").json()
@@ -28,7 +10,7 @@ def first_building(client, contains=""):
 def test_health_and_config(client):
     assert client.get("/api/health").json()["status"] == "ok"
     cfg = client.get("/api/config").json()
-    assert abs(cfg["center"][0] - 45.88) < 0.1  # Kyzylorda
+    assert abs(cfg["center"][0] - 44.84) < 0.1 and abs(cfg["center"][1] - 65.50) < 0.1  # Kyzylorda
     assert "ru" in cfg["supported_languages"] and "kk" in cfg["supported_languages"] and "en" in cfg["supported_languages"]
     assert cfg["accessibility_statuses"] == ["accessible", "partially_accessible", "inaccessible", "uncertain"]
     assert set(cfg["report_categories"]) >= {"no_ramp", "broken_ramp", "high_kerb", "inaccessible_crossing",
@@ -82,50 +64,10 @@ def test_saved_places(client):
     assert len(client.get("/api/me/saved-places", headers=H).json()) == 1
 
 
-def test_ai_analyze_pending_and_stored(client, monkeypatch, tmp_path):
-    app.dependency_overrides  # noqa
-    monkeypatch.setattr("app.main.get_ai_client", lambda: FakeAI())
-    clinic = first_building(client, "клиник")
-    r = client.post("/api/ai/analyze",
-                    files={"file": ("entrance.jpg", b"\xff\xd8\xff\xe0" + b"0" * 100 + b"\xff\xd9", "image/jpeg")},
-                    data={"building_id": clinic["id"]})
-    # our synthetic bytes are not a real JPEG -> honest 415, nothing invented
-    assert r.status_code in (200, 415)
-    if r.status_code == 200:
-        a = r.json()
-        assert a["review_status"] == "pending" and a["applied_to_building"] is False
-        assert a["accessibility_status"] in ("accessible", "partially_accessible", "inaccessible", "uncertain")
-        assert client.get(f"/api/ai/analyses/{a['id']}").status_code == 200
-
-
-def test_ai_analyze_real_jpeg_and_graceful_degradation(client, monkeypatch, tmp_path, make_jpeg=None):
-    from tests.conftest import make_jpeg
-    monkeypatch.setattr("app.main.get_ai_client", lambda: FakeAI())
-    clinic = first_building(client, "клиник")
-    r = client.post("/api/ai/analyze", files={"file": ("e.jpg", make_jpeg(), "image/jpeg")}, data={"building_id": clinic["id"]})
-    assert r.status_code == 200, r.text
-    a = r.json()
-    assert a["accessibility_status"] == "inaccessible" and a["confidence"] == 0.8
-    assert a["result"]["detected_barriers"][0]["type"] == "stairs_without_ramp"
-    assert a["review_status"] == "pending"
-    # stored + shown on card
-    assert client.get(f"/api/buildings/{clinic['id']}").json()["latest_ai"]["id"] == a["id"]
-
-    # AI service down -> honest 503; rest still works
-    class DownAI:
-        async def analyze_image(self, **kw):
-            from app.ai_client import AIServiceUnavailable
-            raise AIServiceUnavailable("down")
-    monkeypatch.setattr("app.main.get_ai_client", lambda: DownAI())
-    r = client.post("/api/ai/analyze", files={"file": ("e.jpg", make_jpeg(), "image/jpeg")})
-    assert r.status_code == 503 and r.json()["detail"]["ai_available"] is False
-    assert client.get("/api/buildings").status_code == 200  # map/objects still work
-
-
 def test_accessible_routing_alternative_entrance(client):
     clinic = first_building(client, "клиник")
     r = client.post("/api/routes", json={
-        "origin": {"lat": 45.8815, "lng": 63.8730}, "destination": {"lat": 45.8832, "lng": 63.8765},
+        "origin": {"lat": 44.8441, "lng": 65.5049}, "destination": {"lat": 44.8458, "lng": 65.5084},
         "destination_building_id": clinic["id"], "profile": "wheelchair"})
     assert r.status_code == 200, r.text
     route = r.json()
@@ -155,7 +97,7 @@ def test_reports_flow(client):
     assert client.post("/api/reports", json={"category": "nonsense"}).status_code == 422
 
 
-def test_report_with_photo_and_exif(client, tmp_path):
+def test_report_with_photo_and_exif(client, make_user):
     from tests.conftest import make_jpeg
     clinic = first_building(client, "клиник")
     r = client.post("/api/reports/with-photo",
@@ -164,5 +106,6 @@ def test_report_with_photo_and_exif(client, tmp_path):
     assert r.status_code == 200, r.text
     assert r.json()["photo_id"]
     photo_id = r.json()["photo_id"]
-    img = client.get(f"/api/photos/{photo_id}/file")
+    assert client.get(f"/api/photos/{photo_id}/file").status_code == 404  # not moderated yet
+    img = client.get(f"/api/photos/{photo_id}/file", headers=make_user("c@example.com", True))
     assert img.status_code == 200 and img.headers["content-type"] == "image/jpeg"

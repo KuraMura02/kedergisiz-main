@@ -12,4 +12,5 @@ if [ -n "$DATABASE_URL" ]; then
 else
   alembic -c alembic.ini upgrade head || echo "WARN: alembic upgrade failed; app will create_all"
 fi
-exec uvicorn app.main:app --host 0.0.0.0 --port "${PORT:-8000}"
+# Behind the platform proxy: take the client IP from X-Forwarded-For (used by rate limits).
+exec uvicorn app.main:app --host 0.0.0.0 --port "${PORT:-8000}" --proxy-headers --forwarded-allow-ips="${FORWARDED_ALLOW_IPS:-*}"

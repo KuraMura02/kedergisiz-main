@@ -6,6 +6,8 @@ const ST_LABEL = { accessible:"Доступно", partially_accessible:"Част
 const REPORT_STATUS = ["new","in_review","forwarded_to_organization","in_progress","resolved","rejected"];
 const RS_LABEL = { new:"Новое", in_review:"На проверке", forwarded_to_organization:"Передано организации", in_progress:"Решается", resolved:"Решено", rejected:"Отклонено с объяснением" };
 let tab = "buildings";
+let config = {};
+let photoUrls = new Map(); // photo id -> signed URL for the administrator
 
 init();
 
@@ -31,7 +33,10 @@ function syncTabs() { document.querySelectorAll("[data-tab]").forEach((b) => b.c
 async function render() {
   const body = $("#tab-body"); body.innerHTML = `<p class="muted">Загрузка…</p>`;
   try {
+    config = await api.config();
+    photoUrls = new Map((await api.adminPhotos()).map((p) => [p.id, p.url]));
     if (tab === "buildings") body.innerHTML = await renderBuildings();
+    else if (tab === "photos") body.innerHTML = await renderPhotos();
     else if (tab === "ai") body.innerHTML = await renderAI();
     else if (tab === "reports") body.innerHTML = await renderReports();
     else if (tab === "obstacles") body.innerHTML = await renderObstacles();
@@ -61,7 +66,7 @@ async function renderAI() {
     <li><strong>${ST_LABEL[a.accessibility_status] || a.accessibility_status}</strong> · уверенность ${(a.confidence ?? 0).toFixed(2)} · <span class="chip">${a.review_status}</span>
       ${a.applied_to_building ? " · применено к зданию" : ""}
       <div class="muted footer-note">${new Date(a.created_at).toLocaleString()} · AI не подтверждён автоматически</div>
-      ${a.photo_id ? `<img src="/api/photos/${a.photo_id}/file" alt="Фото" style="max-width:200px;margin-top:6px;border-radius:8px">` : ""}
+      ${photoUrls.get(a.photo_id) ? `<img src="${photoUrls.get(a.photo_id)}" alt="Фото" style="max-width:200px;margin-top:6px;border-radius:8px">` : ""}
       <div class="muted" style="margin:6px 0">${renderBarriers(a.result)}</div>
       ${a.review_status === "pending" ? `<div class="row"><button class="btn btn-primary" data-approve="${a.id}">Подтвердить</button><button class="btn btn-danger" data-reject="${a.id}">Отклонить</button></div>` : `<div class="muted">${escapeHtml(a.review_note || "")}</div>`}
     </li>`).join("")}</ul>`;
@@ -72,17 +77,75 @@ function renderBarriers(r) {
   return bars || "—";
 }
 
+async function renderPhotos() {
+  const photos = await api.adminPhotos();
+  if (!photos.length) return `<h2>Фото и AI-выводы</h2><p class="muted">Фотографий пока нет.</p>`;
+  const MOD = { pending: "ожидает модерации", approved: "одобрено", rejected: "отклонено" };
+  const waiting = (p) => p.moderation_status === "pending" || (p.analysis?.findings || []).some((f) => f.review_status === "pending" && f.detection !== "unknown");
+  photos.sort((a, b) => Number(waiting(b)) - Number(waiting(a)));
+  return `<h2>Фото и AI-выводы</h2><p class="muted">Сравните каждый вывод с фото. Только подтверждённые выводы становятся проверенными данными и учитываются в маршрутах.</p>
+  <ul class="clean">${photos.map((p) => `<li>
+    <strong>${escapeHtml(p.building_name || "без объекта")}</strong> · ${escapeHtml(p.element_label)} · <span class="chip">${MOD[p.moderation_status]}</span>
+    <div>${p.url ? `<a href="${p.url}" target="_blank" rel="noopener"><img src="${p.url}" alt="Фото: ${escapeHtml(p.element_label)}" style="max-width:320px;margin-top:6px;border-radius:8px"></a>` : ""}</div>
+    <div class="row" style="margin:8px 0">
+      ${p.moderation_status !== "approved" ? `<button class="btn btn-primary" data-mod="approved" data-photo-id="${p.id}">Одобрить фото</button>` : ""}
+      ${p.moderation_status !== "rejected" ? `<button class="btn" data-mod="rejected" data-photo-id="${p.id}">Отклонить фото</button>` : ""}
+      <button class="btn btn-danger" data-photo-delete="${p.id}">Удалить</button>
+    </div>
+    ${p.analysis ? `<div class="muted footer-note">Модель ${escapeHtml(p.analysis.model || "—")} · ${new Date(p.analysis.created_at).toLocaleString()}</div>
+      ${p.analysis.findings.filter((f) => f.detection !== "unknown" || f.review_status !== "pending").map((f) => reviewRow(f, p)).join("") || `<p class="muted">Нет выводов для проверки.</p>`}`
+      : `<p class="muted">AI-анализ не выполнялся.</p>`}
+  </li>`).join("")}</ul>`;
+}
+
+function reviewRow(f, p) {
+  const head = `<div><strong>${escapeHtml(f.label)}</strong>: AI — ${escapeHtml(f.detection_label)} (${Math.round(f.confidence * 100)}%)
+    <div class="muted footer-note">${escapeHtml(f.description || "")}</div></div>`;
+  if (f.review_status !== "pending") {
+    return `<div class="review">${head}<div>${f.review_status === "confirmed" ? `Подтверждено: ${f.confirmed_value === "present" ? "есть" : "нет"}` : "Отклонено"}</div></div>`;
+  }
+  const onPath = ["sidewalk", "crossing"].includes(p.element);
+  const types = (config.obstacle_types || []).map((x) => `<option value="${x.type}">${escapeHtml(x.label)}</option>`).join("");
+  const label = escapeHtml(f.label);
+  return `<form class="review" data-finding="${f.id}">${head}
+    <div class="row">
+      <label>На фото на самом деле <select name="value"><option value="">— выберите —</option><option value="present">есть</option><option value="absent">нет</option></select></label>
+      <label class="check"><input type="checkbox" name="on_path" ${onPath ? "checked" : ""}> это на пути (метка на карте)</label>
+    </div>
+    <div class="row">
+      <select name="obstacle_type" aria-label="Тип метки: ${label}"><option value="">тип метки по признаку</option>${types}</select>
+      <input name="latitude" type="number" step="any" placeholder="широта" aria-label="Широта: ${label}" value="${p.latitude ?? ""}">
+      <input name="longitude" type="number" step="any" placeholder="долгота" aria-label="Долгота: ${label}" value="${p.longitude ?? ""}">
+    </div>
+    <div class="row">
+      <select name="entrance_status" aria-label="Статус входа: ${label}"><option value="">статус входа не менять</option>${STATUSES.map((s) => `<option value="${s}">вход: ${ST_LABEL[s]}</option>`).join("")}</select>
+      <button class="btn btn-primary" type="submit">Подтвердить</button>
+      <button class="btn" type="button" data-finding-reject="${f.id}">AI ошибся</button>
+    </div>
+  </form>`;
+}
+
+async function reviewFinding(id, body) {
+  try {
+    const r = await api.adminReviewFinding(id, body);
+    if (r.affects_routing === false) alert("Метка создана, но рядом (20 м) нет дороги или тропы из карты: на маршруты она не повлияет.");
+    else if (r.affects_routing) alert("Метка создана и учитывается в маршрутах.");
+    render();
+  } catch (e) { alert(e.message); }
+}
+
 async function renderReports() {
   const list = await api.adminReports();
   if (!list.length) return `<h2>Обращения</h2><p class="muted">Нет обращений.</p>`;
   return `<h2>Обращения</h2><ul class="clean">${list.map((r) => `
     <li data-report="${r.id}"><strong>${escapeHtml(r.number)}</strong> · ${escapeHtml(r.category_label)} · <span class="chip">${escapeHtml(r.status_label)}</span>
       <div class="muted">${escapeHtml(r.description || "")}</div>
-      ${r.photo_id ? `<img src="/api/photos/${r.photo_id}/file" alt="Фото обращения" style="max-width:200px;margin-top:6px;border-radius:8px">` : ""}
+      ${photoUrls.get(r.photo_id) ? `<img src="${photoUrls.get(r.photo_id)}" alt="Фото обращения" style="max-width:200px;margin-top:6px;border-radius:8px">` : ""}
       <div class="row" style="margin-top:8px;align-items:center">
         <select data-rs>${REPORT_STATUS.map((s) => `<option value="${s}" ${s === r.status ? "selected" : ""}>${RS_LABEL[s]}</option>`).join("")}</select>
         <input type="text" placeholder="Примечание / объяснение (обязательно при отклонении)" data-rnote>
         <button class="btn" data-set-status="${r.id}">Применить</button>
+        <button class="btn" data-mkob="${r.id}">Подтвердить как препятствие на карте</button>
       </div>
       ${r.resolution_note ? `<div class="muted">${escapeHtml(r.resolution_note)}</div>` : ""}
     </li>`).join("")}</ul>`;
@@ -92,9 +155,10 @@ async function renderObstacles() {
   const list = await api.adminObstacles();
   if (!list.length) return `<h2>Препятствия</h2><p class="muted">Нет препятствий.</p>`;
   return `<h2>Препятствия</h2><ul class="clean">${list.map((o) => `
-    <li><strong>${escapeHtml(o.type)}</strong> · ${escapeHtml(o.severity)} ${o.blocks_wheelchair ? "· блокирует коляску" : ""} ${o.verified ? "· подтверждено" : "· не проверено"} ${o.is_demo ? "· тест" : ""}
+    <li><strong>${escapeHtml(o.label)}</strong> · ${escapeHtml(o.severity)} ${o.blocks_wheelchair ? "· блокирует коляску" : ""} ${o.verified ? "· подтверждено" : "· не проверено"} ${o.is_demo ? "· тест" : ""}
       <div class="muted">${escapeHtml(o.description || "")}</div>
-      <div class="row" style="margin-top:8px"><button class="btn" data-resolve="${o.id}">Решено</button><button class="btn btn-danger" data-delob="${o.id}">Удалить ошибочное</button></div>
+      <div class="muted footer-note">${o.latitude.toFixed(5)}, ${o.longitude.toFixed(5)} · голоса: есть ${o.confirm_count}, нет ${o.gone_count}</div>
+      <div class="row" style="margin-top:8px">${!o.verified && !o.is_demo ? `<button class="btn btn-primary" data-verify="${o.id}">Проверено</button>` : ""}<button class="btn" data-resolve="${o.id}">Решено</button><button class="btn btn-danger" data-delob="${o.id}">Удалить ошибочное</button></div>
     </li>`).join("")}</ul>`;
 }
 
@@ -124,12 +188,27 @@ function bindTabActions() {
   body.querySelectorAll("[data-del-building]").forEach((btn) => btn.addEventListener("click", async () => {
     if (confirm("Удалить объект со всеми связанными данными?")) { await api.adminDeleteBuilding(btn.dataset.delBuilding); render(); }
   }));
+  body.querySelectorAll("form[data-finding]").forEach((form) => form.addEventListener("submit", (ev) => {
+    ev.preventDefault();
+    const v = (name) => form.elements[name].value;
+    if (!v("value")) { alert("Укажите, что вы видите на фото: есть или нет."); return; }
+    reviewFinding(form.dataset.finding, {
+      decision: "confirm", value: v("value"), on_path: form.elements.on_path.checked,
+      obstacle_type: v("obstacle_type") || null, entrance_status: v("entrance_status") || null,
+      latitude: v("latitude") ? Number(v("latitude")) : null, longitude: v("longitude") ? Number(v("longitude")) : null,
+    });
+  }));
+  body.querySelectorAll("[data-finding-reject]").forEach((btn) => btn.addEventListener("click", () => reviewFinding(btn.dataset.findingReject, { decision: "reject" })));
+  body.querySelectorAll("[data-mod]").forEach((btn) => btn.addEventListener("click", async () => { try { await api.adminModeratePhoto(btn.dataset.photoId, { decision: btn.dataset.mod }); render(); } catch (e) { alert(e.message); } }));
+  body.querySelectorAll("[data-photo-delete]").forEach((btn) => btn.addEventListener("click", async () => { if (confirm("Удалить фото безвозвратно?")) { await api.deletePhoto(btn.dataset.photoDelete); render(); } }));
   body.querySelectorAll("[data-approve]").forEach((btn) => btn.addEventListener("click", async () => { await api.adminReviewAi(btn.dataset.approve, { decision: "approved", note: "Подтверждено администратором" }); render(); }));
   body.querySelectorAll("[data-reject]").forEach((btn) => btn.addEventListener("click", async () => { await api.adminReviewAi(btn.dataset.reject, { decision: "rejected", note: "Отклонено администратором" }); render(); }));
   body.querySelectorAll("[data-set-status]").forEach((btn) => btn.addEventListener("click", async () => {
     const li = btn.closest("li"); const status = li.querySelector("[data-rs]").value; const note = li.querySelector("[data-rnote]").value || null;
     try { await api.adminReportStatus(btn.dataset.setStatus, { status, note }); render(); } catch (e) { alert(e.message); }
   }));
+  body.querySelectorAll("[data-verify]").forEach((btn) => btn.addEventListener("click", async () => { try { await api.adminVerifyObstacle(btn.dataset.verify); render(); } catch (e) { alert(e.message); } }));
+  body.querySelectorAll("[data-mkob]").forEach((btn) => btn.addEventListener("click", async () => { try { await api.adminReportObstacle(btn.dataset.mkob); alert("Метка создана и учитывается в маршрутах."); } catch (e) { alert(e.message); } }));
   body.querySelectorAll("[data-resolve]").forEach((btn) => btn.addEventListener("click", async () => { await api.adminResolveObstacle(btn.dataset.resolve); render(); }));
   body.querySelectorAll("[data-delob]").forEach((btn) => btn.addEventListener("click", async () => { await api.adminDeleteObstacle(btn.dataset.delob); render(); }));
 }
