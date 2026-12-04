@@ -31,6 +31,7 @@ from .imagery import service as imagery_service
 from .maintenance import delete_building, purge_demo_data
 from .media import evidence_levels, log_change, nearby_street_photos, photo_out, save_photo, visible_photos
 from .media import router as media_router
+from .panorama import api as panorama_api
 from .models import (
     ACCESSIBLE,
     INACCESSIBLE,
@@ -156,6 +157,7 @@ def _auto_import() -> None:
 
 app.include_router(media_router)
 app.include_router(imagery_api.router)
+app.include_router(panorama_api.router)
 
 
 # --------------------------------------------------------------------------
@@ -238,9 +240,6 @@ def public_config():
     return {
         "app_name": settings.app_name,
         "maps_provider": settings.maps_provider,
-        # frontend-only Google key if operator configured it; not required
-        "google_maps_api_key": settings.google_maps_api_key if settings.maps_provider == "google" else None,
-        "street_view_enabled": settings.street_view_enabled,
         "osm_tile_url": settings.osm_tile_url,
         "osm_attribution": "&copy; OpenStreetMap contributors",
         "center": [settings.map_default_center_lat, settings.map_default_center_lng],

@@ -1,4 +1,4 @@
-/* Thin API client. Token in localStorage. Nothing secret client-side except optional Google key from /api/config. */
+/* Thin API client. Token in localStorage. No third-party keys client-side. */
 const API_BASE = ""; // same origin
 
 export function getToken() { return localStorage.getItem("token"); }
@@ -68,6 +68,7 @@ export const api = {
   buildRoute: (b) => request("/api/routes", { method: "POST", body: b }),
   routeHistory: () => request("/api/routes/history"),
   route: (id) => request(`/api/routes/${id}`),
+  routePanoramas: (id) => request(`/api/routes/${id}/panoramas`),
 
   // reports
   reportCategories: () => Promise.resolve(null), // from /api/config

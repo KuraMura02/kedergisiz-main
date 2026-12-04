@@ -34,7 +34,7 @@ class Settings(BaseSettings):
 
     # --- Maps ---
     maps_provider: str = "osm"  # osm | google
-    google_maps_api_key: str | None = None  # optional; frontend-only key, env-provided
+    google_maps_api_key: str | None = None  # unused: Street View is not embedded
     map_default_center_lat: float = 44.8427  # Kyzylorda
     map_default_center_lng: float = 65.5036
     map_default_zoom: int = 13
@@ -103,9 +103,6 @@ class Settings(BaseSettings):
     def cors_origins_list(self) -> list[str]:
         return [o.strip() for o in self.cors_origins.split(",") if o.strip()]
 
-    @property
-    def street_view_enabled(self) -> bool:
-        return self.maps_provider == "google" and bool(self.google_maps_api_key)
 
 
 @lru_cache

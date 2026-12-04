@@ -3,6 +3,8 @@ import { api, escapeHtml, isAuthed, getUser, setToken, setUser, getToken } from 
 import { t, setLang, getLang } from "./i18n.js";
 import { EVIDENCE, evidenceChip, photoBlock, bindPhotoActions, initUpload, openUpload } from "./photos.js";
 import { initImagery, openPhoto } from "./imagery.js";
+import { panoramaLinks } from "./links.js";
+import { initNavigator, openNavigator } from "./panorama.js";
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
@@ -37,6 +39,17 @@ async function init() {
     map, config, toast,
     openCard: () => { const panel = $("#card"); panel.hidden = false; panel.scrollIntoView({ block: "nearest" }); return panel; },
     routeTo: (lat, lng) => { setDest(lat, lng, "Точка снимка"); showRoutePanel(); },
+  });
+  initNavigator({
+    tileUrl: config.osm_tile_url || "https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png",
+    attribution: config.osm_attribution || "&copy; OpenStreetMap contributors",
+    toast,
+    markAt: (lat, lng) => {
+      if (!requireAuth(() => {})) return;
+      map.setView([lat, lng], 19); setPickMode("mark");
+      $("#map").scrollIntoView({ block: "nearest" });
+      toast("Нажмите на карту точно в месте препятствия");
+    },
   });
   loadOsmLayer();
   setInterval(watchRoute, 15000);
@@ -84,7 +97,7 @@ async function showRoutingStatus() {
 function initMap() {
   const center = config.center || [44.8427, 65.5036];
   const zoom = config.zoom || 13;
-  // OSM by default (no key); Google optional via config — OSM tiles used regardless for robustness.
+  // OSM by default (no key).
   const tileUrl = config.osm_tile_url || "https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png";
   map = L.map("map", { zoomControl: true, attributionControl: true }).setView(center, zoom);
   L.tileLayer(tileUrl, {
@@ -308,8 +321,7 @@ async function openBuilding(id) {
         <button class="btn" id="card-save">${t("savePlace")}</button>
         ${orgPhone ? `<a class="btn" href="tel:${escapeHtml(orgPhone)}">${t("call")}</a>` : ""}
       </div>
-      ${streetViewAvailable(b) ? `<div class="row" style="margin-top:8px"><button class="btn" id="card-sv">${t("streetView")}</button></div>` : ""}
-      <div id="card-sv-frame" style="margin-top:10px"></div>
+      <details style="margin-top:10px"><summary>Панорамы сторонних сервисов</summary>${panoramaLinks(b.latitude, b.longitude)}</details>
     </div>`;
 
   $("#card-close").addEventListener("click", () => { panel.hidden = true; });
@@ -323,8 +335,6 @@ async function openBuilding(id) {
     const [lat, lng] = btn.dataset.entRoute.split(",").map(Number);
     setDest(lat, lng, "Альтернативный вход", b.id); showRoutePanel();
   }));
-  const sv = $("#card-sv");
-  if (sv) sv.addEventListener("click", () => showStreetView(b));
 }
 
 const FEATURE_NAMES = { stairs: "Ступени", ramp: "Пандус", handrails: "Поручни", high_threshold: "Высокий порог",
@@ -336,23 +346,6 @@ function featureChips(e) {
   const chips = (e.features || []).map((f) => `<span class="chip evidence ${f.verified ? "confirmed" : f.value === "unknown" ? "none" : "user_pending"}">
     ${escapeHtml(FEATURE_NAMES[f.key] || f.key)}: ${FEATURE_VALUES[f.value] || "неизвестно"}${f.verified ? " (проверено)" : ""}</span>`).join("");
   return chips ? `<div class="row" style="margin-top:6px">${chips}</div>` : "";
-}
-
-function streetViewAvailable() {
-  // Street View is an OPTIONAL viewer for the user only when Google is configured.
-  // We never fetch/store/harvest Street View images for AI (Google ToS).
-  return !!(config && config.street_view_enabled && config.google_maps_api_key);
-}
-
-function showStreetView(b) {
-  const frame = $("#card-sv-frame");
-  if (!frame) return;
-  const key = encodeURIComponent(config.google_maps_api_key);
-  const src = `https://www.google.com/maps/embed/v1/streetview?key=${key}&location=${b.latitude},${b.longitude}`;
-  // Embed viewer for the user; NOT fed to our AI pipeline.
-  frame.innerHTML = `<iframe title="Street View" width="100%" height="240" style="border:1px solid var(--line);border-radius:10px"
-    loading="lazy" src="${src}" allowfullscreen></iframe>
-    <p class="muted footer-note">Street View показывается пользователю; изображения не сохраняются и не используются для AI-анализа. Если просмотр недоступен — сделайте собственное фото.</p>`;
 }
 
 // ---------------- routing ----------------
@@ -451,6 +444,7 @@ function renderRoute(r) {
   $("#route-result").innerHTML = `
     <div class="notice ${tone}"><strong>${escapeHtml(headline)}</strong><br>
       ${Math.round(r.distance_m)} м${minutes}${mobility ? `<br>${t("notFullyVerified")}.` : ""}</div>
+    ${r.status === "unavailable" ? "" : `<button type="button" class="btn btn-primary btn-block" id="route-walk" style="margin-bottom:10px">Пройти маршрут по снимкам</button>`}
     ${mobility && coverage != null ? `<label class="muted" for="coverage">Известны данные о покрытии: ${coverage}% пути</label>
       <progress id="coverage" max="100" value="${coverage}"></progress>` : ""}
     ${chosen && mobility ? `<div class="notice info"><strong>${t("chosenEntrance")}:</strong> ${escapeHtml(chosen.name)}
@@ -461,6 +455,7 @@ function renderRoute(r) {
     ${r.comparison ? `<p class="muted">Обычный пеший путь: ${Math.round(r.comparison.foot_distance_m)} м (разница ${r.comparison.extra_m >= 0 ? "+" : ""}${Math.round(r.comparison.extra_m)} м).</p>` : ""}
     ${(r.warnings || []).length ? `<h3>${t("warnings")}</h3><ul class="warnings">${list(r.warnings)}</ul>` : ""}
     ${steps ? `<h3>Шаги</h3><ol class="route-steps">${steps}</ol>` : ""}`;
+  $("#route-walk")?.addEventListener("click", () => openNavigator(r));
   $$("[data-step]", $("#route-result")).forEach((b) => b.addEventListener("click", () => {
     const s = r.steps[Number(b.dataset.step)]; map.setView([s.lat, s.lng], 18);
   }));

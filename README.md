@@ -5,7 +5,7 @@ Concept: *"2GIS for wheelchair users with AI accessibility analysis of buildings
 
 - **Backend:** Python 3.11 + FastAPI + SQLAlchemy 2 + Alembic. **PostgreSQL** production design; SQLite local dev.
 - **Auth:** JWT, roles `user` / `admin`, bcrypt.
-- **Frontend:** no-build HTML/CSS/JS + **Leaflet + OpenStreetMap** (no key), optional Google Maps + Street View (user-facing only).
+- **Frontend:** no-build HTML/CSS/JS + **Leaflet + OpenStreetMap** (no key). Google and Yandex panoramas are plain external links only.
 - **AI:** **all AI goes through Inclusive Hub Maps** (`INCLUSIVE_HUB_MAPS_URL`); no Gemini logic here (§13). Graceful degradation when AI is down.
 - **i18n:** Russian primary; architecture for Kazakh + English (`frontend/assets/i18n.js`).
 - **Accessible:** WCAG-minded (keyboard, ARIA, contrast, target size, reduced motion, skip link), responsive, large UI.
@@ -75,14 +75,14 @@ An unmoderated image is shown only to its author and administrators. On Railway 
 - **AI ≠ auto-confirmed fact.** Admin confirms/rejects; only then is it applied. Audit log `accessibility_changes`.
 - Photos: validated (JPEG/PNG/WEBP ≤10 MB), **EXIF stripped**, re-encoded, random names, private dir, safe serving. Originals not stored.
 - Reports: unique number `KZ-YYYYMMDD-NNNNN`, status workflow, **not** claiming submission to akimat.
-- **Google rules:** no bulk Street View download, no harvesting Google images for training/analysis; Street View optional embed for the user; AI uses user-uploaded/licensed photos. See `inclusive-hub-maps` README.
+- **Google rules:** no bulk Street View download, no harvesting Google images for training/analysis; Street View is not embedded (its terms forbid it next to a non-Google map), only linked; AI uses user-uploaded/licensed photos. See `inclusive-hub-maps` README.
 - **Demo data:** Kyzylorda seed buildings are synthetic, `is_demo=true`, `verified=false`, source "тестовые демонстрационные данные" (§15).
 
 ## Map
 
 - Default **OSM + Leaflet** (license-compliant, no key). Markers: accessible / partially / inaccessible / uncertain / obstacle / kerb-lowered & blocked crossings / alternative entrances; unverified shown dashed.
-- Object card: name, address, photos, status, barriers, last check, source, AI report, org contact (if known), call, **Сообщить о проблеме**, **Сохранить**, route, entrances, alternative entrance instructions, optional Street View.
-- **Google Maps optional:** `MAPS_PROVIDER=google` + `GOOGLE_MAPS_API_KEY`. We document Google **Places/Routes/Street View** capabilities; Routing uses our own OSM graph (see below). Street View never feeds AI.
+- Object card: name, address, photos, status, barriers, last check, source, AI report, org contact (if known), call, **Сообщить о проблеме**, **Сохранить**, route, entrances, alternative entrance instructions, links to third-party panoramas.
+- **Panorama navigator (stage 1):** after building a route, «Пройти маршрут по снимкам» walks it in stations of up to 30 m (`GET /api/routes/{id}/panoramas`). Only real, permitted pictures are shown; empty stations say so. There is no 360° viewer yet: it needs our own capture (`docs/PANORAMA_NAVIGATOR.md`). Permission letters: `docs/PERMISSION_REQUESTS.md`.
 
 ## Accessible routing (§4)
 

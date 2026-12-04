@@ -39,7 +39,7 @@ const I18N = {
     entrances: "Входы", mainEntrance: "Главный вход", alternativeEntrance: "Альтернативный вход",
     instructions: "Инструкция", requiresCall: "Может потребоваться звонок охране",
     requiresAssistance: "Может потребоваться помощь сотрудника", call: "Позвонить",
-    routeTo: "Маршрут сюда", org: "Организация", streetView: "Street View",
+    routeTo: "Маршрут сюда", org: "Организация",
     notVerifiedNote: "Непроверенные данные не гарантируют доступность.",
     aiPendingNote: "AI-анализ не подтверждён человеком.",
     // route

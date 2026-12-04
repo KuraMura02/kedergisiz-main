@@ -214,6 +214,38 @@
     </div>
   </div>
 
+  <!-- Panorama navigator: the route station by station -->
+  <section class="navview" id="nav-view" hidden role="dialog" aria-modal="true" aria-labelledby="nav-title">
+    <header class="nav-head">
+      <button class="btn" type="button" id="nav-close">← К карте</button>
+      <div aria-live="polite"><h2 id="nav-title" tabindex="-1"></h2><p id="nav-instruction"></p></div>
+    </header>
+    <div class="nav-body">
+      <div class="nav-stage" id="nav-stage"></div>
+      <aside class="nav-side" aria-label="Сведения об участке">
+        <div id="nav-mini" role="img" aria-label="Мини-карта: текущий участок маршрута"></div>
+        <h3>Препятствия и удобства на участке</h3>
+        <ul class="clean" id="nav-obstacles"></ul>
+        <h3>Панорамы сторонних сервисов</h3>
+        <div id="nav-links"></div>
+        <h3>Важно</h3>
+        <ul class="warnings footer-note" id="nav-notes"></ul>
+      </aside>
+    </div>
+    <footer class="nav-foot">
+      <p class="footer-note" id="nav-coverage"></p>
+      <div class="nav-bar" id="nav-bar" aria-hidden="true"></div>
+      <p class="muted footer-note nav-legend">Полоса: зелёный — панорама, полосатый — только фото, серый — нет снимков; красная черта — препятствия.</p>
+      <label class="sr-only" for="nav-range">Номер участка</label>
+      <input type="range" id="nav-range" min="1" value="1">
+      <div class="nav-controls">
+        <button class="btn" type="button" id="nav-prev">◀ Назад</button>
+        <button class="btn" type="button" id="nav-mark">Отметить препятствие здесь</button>
+        <button class="btn btn-primary" type="button" id="nav-next">Следующий участок ▶</button>
+      </div>
+    </footer>
+  </section>
+
   <div id="toast" class="toast" role="status" hidden></div>
 
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
