@@ -118,7 +118,7 @@ From `backend/`: `python -m app.manage create-admin --email you@example.org` (pa
 
 ### Tests
 
-From `backend/`: `python -m pytest -q tests` (no network, AI mocked).
+From `backend/`: `../.venv/Scripts/python -m pip install pytest`, then `../.venv/Scripts/python -m pytest -q tests` (no network, AI mocked).
 
 ## Deploy on Railway (independent)
 
