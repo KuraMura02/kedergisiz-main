@@ -158,10 +158,10 @@ From `backend/`: `../.venv/Scripts/python -m pip install pytest`, then `../.venv
 
 1. Separate repo `kedergisiz-main`. Builder **Dockerfile** (`railway.toml`). `PORT` injected.
 2. Add **PostgreSQL** plugin → set `DATABASE_URL`. Variables: `JWT_SECRET`, `INCLUSIVE_HUB_MAPS_URL` (public URL of inclusive-hub-maps), `INCLUSIVE_HUB_MAPS_TOKEN`, `MAPS_PROVIDER`, `GOOGLE_MAPS_API_KEY`, `PHOTO_STORAGE_DIR`, `CORS_ORIGINS`. **No real keys in repo.**
-   Also set `ENVIRONMENT=production`, `SEED_DEMO_DATA=false`, `OSM_AUTO_IMPORT=true` and add a volume at `/app/backend/data/osm`.
-   `DATABASE_URL` must be PostgreSQL on Railway (SQLite is refused). With a volume set `RAILWAY_RUN_UID=0` (the image runs as a non-root user). `JWT_SECRET` is required (random, 32+ characters): the image runs as production and, like anything on Railway, refuses to start without it. A failed Alembic migration also stops the start. Photos need a volume at `/app/backend/storage`.
+   `ENVIRONMENT=production` and `SEED_DEMO_DATA=false` are already the defaults of the image. A Railway service takes one volume: mount it at `/app/backend/storage` (photos). The street extract `backend/data/osm/kyzylorda.json.gz` ships inside the image; do not mount a volume over `backend/data/osm`, it would hide it.
+   `DATABASE_URL` must be PostgreSQL on Railway (SQLite is refused). With a volume set `RAILWAY_RUN_UID=0` (the image runs as a non-root user). `JWT_SECRET` is required (random, 32+ characters): the image runs as production and, like anything on Railway, refuses to start without it. A failed Alembic migration also stops the start.
    Before a public launch read `docs/DATA_SOURCES.md` §7 (personal data location in Kazakhstan).
-3. `start.sh` runs `alembic upgrade head` and only then uvicorn. Persistent volume for `PHOTO_STORAGE_DIR`. Healthcheck `/api/health`.
+3. `start.sh` runs `alembic upgrade head` and only then uvicorn. Keep `PHOTO_STORAGE_DIR` inside the volume. Healthcheck `/api/health`.
 4. Deploy `inclusive-hub-maps` **separately**; point `INCLUSIVE_HUB_MAPS_URL` to its public URL. Verify public URL `/api/health` before claiming live. **Not deployed here.**
 5. `.github/workflows/docker.yml` builds and starts the image on Linux; it publishes and deploys nothing. Photos are not blurred automatically: a user photo goes to the AI only after an explicit warning and consent.
 
