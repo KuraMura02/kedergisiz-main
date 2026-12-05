@@ -289,6 +289,10 @@ body.nav-open { overflow: hidden; }
 .nav-bar span.pano { background: #0f766e; }
 .nav-bar span.photo { background: repeating-linear-gradient(45deg, #d97706 0 4px, #fbbf24 4px 8px); }
 .nav-bar span.barrier { border-top-color: #b91c1c; }
+.nav-bar span.maybe { border-top: 5px dotted #fbbf24; }
+.step-maybe { color: var(--warn); }
+.nav-unmatched { margin-top: 12px; font-size: 14px; }
+.nav-unmatched summary { cursor: pointer; min-height: var(--tap); padding: 8px 0; }
 .nav-bar span.current { outline: 3px solid var(--focus); outline-offset: 1px; }
 #nav-range { width: 100%; min-height: var(--tap); margin: 0; }
 .nav-controls { display: flex; gap: 8px; flex-wrap: wrap; justify-content: space-between; }
@@ -303,4 +307,45 @@ body.nav-open { overflow: hidden; }
   .nav-head h2 { font-size: 15px; }
   .nav-head p { font-size: 13px; line-height: 1.35; }
   .nav-legend { display: none; }
+}
+@media (prefers-color-scheme: dark) { .step-maybe { color: #fbbf24; } }
+
+/* 360° viewer and panorama upload */
+.pano-box { position: relative; width: 100%; height: 56vh; min-height: 280px; background: #000; border-radius: var(--radius); overflow: hidden; flex-shrink: 0; }
+.pano-box.small { height: 300px; min-height: 0; }
+.solo-box { flex: 1; min-height: 0; background: #000; position: relative; }
+.pano-turn { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin-top: 8px; }
+.pano-details summary, #nav-access summary { cursor: pointer; min-height: var(--tap); padding: 8px 0; }
+.pano-meta .photo-block > a, .pano-meta [data-open-pano] { display: none; }
+.pn-hot { width: 30px; height: 30px; border-radius: 50%; border: 3px solid #fff; box-shadow: 0 0 0 2px #0008; cursor: help; box-sizing: border-box; }
+.pn-hot::after { display: block; text-align: center; font: 700 15px/24px sans-serif; color: #fff; }
+.pn-move { background: #2563eb; width: 44px; height: 44px; cursor: pointer; }
+.pn-move::after { content: "▲"; line-height: 36px; font-size: 18px; }
+.pn-verified { background: #b91c1c; } .pn-verified::after { content: "!"; }
+.pn-maybe { background: #b45309; border-style: dashed; } .pn-maybe::after { content: "?"; }
+.pn-ai { background: #7c3aed; border-style: dashed; } .pn-ai::after { content: "AI"; font-size: 11px; }
+.pn-good { background: #15803d; } .pn-good::after { content: "+"; }
+.pn-label { position: absolute; bottom: 120%; left: 50%; transform: translateX(-50%); width: max-content; max-width: 220px;
+  padding: 4px 8px; border-radius: 6px; background: #000d; color: #fff; font-size: 12px; line-height: 1.3; visibility: hidden; pointer-events: none; }
+.pn-hot:hover .pn-label, .pn-hot:focus .pn-label, .pn-hot:active .pn-label { visibility: visible; }
+.nav-titles { flex: 1; min-width: 0; }
+.nav-mode { display: flex; flex-direction: column; font-size: 12px; gap: 2px; }
+.navview.wheelchair .nav-head { border-bottom: 3px solid var(--accent); }
+dl.access { display: grid; grid-template-columns: auto 1fr; gap: 2px 12px; margin: 4px 0; font-size: 14px; }
+dl.access dt { color: var(--muted); } dl.access dd { margin: 0; }
+.pano-form { flex: 1; overflow: auto; padding: 16px; max-width: 720px; width: 100%; margin: 0 auto; box-sizing: border-box; }
+#pano-map { height: 280px; border-radius: var(--radius); }
+#pano-modal { z-index: 1600; }
+#pano-solo { z-index: 1700; }
+.navview[hidden] { display: none; }
+@media (max-width: 800px) {
+  .pano-box { height: 38vh; min-height: 220px; }
+  #nav-view #nav-segment, #nav-view #nav-coverage { display: none; }
+  #nav-view #nav-instruction { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  #nav-view .nav-stage { padding: 8px; }
+  .nav-mode select { min-height: 36px; padding: 4px 8px; }
+  .pano-turn .btn { font-size: 12px; padding: 6px 2px; }
+  #nav-view .nav-head { flex-wrap: wrap; gap: 8px; }
+  .nav-titles { flex-basis: 55%; }
+  .nav-mode { flex-direction: row; align-items: center; width: 100%; }
 }

@@ -19,7 +19,7 @@ class StubAI:
     def __init__(self):
         self.elements = []
 
-    async def analyze_image(self, *, data, filename, content_type, element="other"):
+    async def analyze_image(self, *, data, filename, content_type, element="other", store=True):
         self.elements.append(element)
         return {"id": "hub-1", "model": "stub-model", "ai_parsed": True, "result": {
             "accessibility_status": "uncertain", "confidence": 0.7, "limitations": [],
@@ -80,7 +80,7 @@ def test_upload_limits_and_ownership(client, make_user, db_session):
     assert all(p["url"] is None and p["can_manage"] is False for p in public)
 
     assert client.delete(f"/api/photos/{pid}", headers=stranger).status_code == 403
-    assert client.post(f"/api/photos/{pid}/analyze", headers=stranger, json={"consent": True}).status_code == 403
+    assert client.post(f"/api/photos/{pid}/analyze", headers=stranger, json={"consent": True, "unblurred_ack": True}).status_code == 403
     path = Path(db_session.get(Photo, pid).storage_path)
     assert client.delete(f"/api/photos/{pid}", headers=owner).status_code == 200
     assert not path.exists()
@@ -105,7 +105,7 @@ def test_ai_unavailable_creates_no_result(client, make_user, db_session, monkeyp
     pid = upload(client, owner, place).json()[0]["id"]
     monkeypatch.setattr("app.main.get_ai_client", lambda: DownAI())
     assert client.post(f"/api/photos/{pid}/analyze", headers=owner, json={}).status_code == 422  # consent
-    r = client.post(f"/api/photos/{pid}/analyze", headers=owner, json={"consent": True})
+    r = client.post(f"/api/photos/{pid}/analyze", headers=owner, json={"consent": True, "unblurred_ack": True})
     assert r.status_code == 503 and r.json()["detail"]["ai_available"] is False
     assert db_session.query(AIFinding).count() == 0
     assert client.get(f"/api/buildings/{place}").json()["photos"][0]["analysis"] is None
@@ -117,7 +117,7 @@ def test_finding_review_feeds_routing_only_after_confirmation(client, make_user,
     monkeypatch.setattr("app.main.get_ai_client", lambda: stub)
     place = new_place(client, owner)
     pid = upload(client, owner, place, element="sidewalk", latitude=44.8441, longitude=65.5061).json()[0]["id"]
-    out = client.post(f"/api/photos/{pid}/analyze", headers=owner, json={"consent": True}).json()
+    out = client.post(f"/api/photos/{pid}/analyze", headers=owner, json={"consent": True, "unblurred_ack": True}).json()
     assert stub.elements == ["sidewalk"]
     found = {f["feature"]: f for f in out["analysis"]["findings"]}
     assert set(found) == {"sidewalk_damage", "ramp", "steps"}  # unknown keys from the model are dropped
@@ -138,7 +138,7 @@ def test_finding_review_feeds_routing_only_after_confirmation(client, make_user,
     assert (new[0]["latitude"], new[0]["longitude"]) == (44.8441, 65.5061)
     assert evidence(client, place) == "confirmed"
     # confirmed evidence cannot be silently overwritten by a new analysis
-    assert client.post(f"/api/photos/{pid}/analyze", headers=owner, json={"consent": True}).status_code == 409
+    assert client.post(f"/api/photos/{pid}/analyze", headers=owner, json={"consent": True, "unblurred_ack": True}).status_code == 409
 
 
 def test_entrance_finding_never_blocks_the_street(client, make_user, db_session, monkeypatch):
@@ -146,7 +146,7 @@ def test_entrance_finding_never_blocks_the_street(client, make_user, db_session,
     monkeypatch.setattr("app.main.get_ai_client", lambda: StubAI())
     place = new_place(client, owner)
     pid = upload(client, owner, place, element="entrance").json()[0]["id"]
-    out = client.post(f"/api/photos/{pid}/analyze", headers=owner, json={"consent": True}).json()
+    out = client.post(f"/api/photos/{pid}/analyze", headers=owner, json={"consent": True, "unblurred_ack": True}).json()
     steps = next(f for f in out["analysis"]["findings"] if f["feature"] == "steps")
     count = db_session.query(Obstacle).count()
     r = client.post(f"/api/admin/findings/{steps['id']}/review", headers=admin,
@@ -180,5 +180,5 @@ def test_route_mentions_unreviewed_photo_next_to_a_long_segment(client, make_use
     pid = upload(client, owner, place, element="sidewalk", latitude=44.84501, longitude=65.5060).json()[0]["id"]
     body = {"origin": {"lat": 44.845, "lng": 65.500}, "destination": {"lat": 44.845, "lng": 65.512}}
     assert not any("AI увидел" in w for w in client.post("/api/routes", json=body).json()["warnings"])
-    client.post(f"/api/photos/{pid}/analyze", headers=owner, json={"consent": True})
+    client.post(f"/api/photos/{pid}/analyze", headers=owner, json={"consent": True, "unblurred_ack": True})
     assert any("AI увидел" in w for w in client.post("/api/routes", json=body).json()["warnings"])

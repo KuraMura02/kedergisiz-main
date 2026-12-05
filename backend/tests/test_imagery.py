@@ -225,5 +225,5 @@ def test_migrations_upgrade_a_database_the_app_created(tmp_path):
                          cwd=Path(__file__).resolve().parents[1], env={**os.environ, "DATABASE_URL": url})
     assert run.returncode == 0, run.stderr[-2000:]
     with engine.connect() as conn:
-        assert conn.execute(text("select version_num from alembic_version")).scalar() == "0004_external_imagery"
+        assert conn.execute(text("select version_num from alembic_version")).scalar() == "0005_panoramas"
     assert "external_source" in {c["name"] for c in inspect(engine).get_columns("photos")}

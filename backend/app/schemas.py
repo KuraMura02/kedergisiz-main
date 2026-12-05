@@ -151,6 +151,8 @@ class PlaceIn(BaseModel):
 
 class AnalyzeRequest(BaseModel):
     consent: bool = False  # the user agrees to send the photo to the external AI service
+    # required for users' pictures: nothing blurs faces or plates, the person has looked themselves
+    unblurred_ack: bool = False
 
 
 class PhotoModerationIn(BaseModel):
@@ -275,6 +277,7 @@ class RouteRequest(BaseModel):
     destination_building_id: str | None = None
     profile: str = "wheelchair"  # car | foot | wheelchair | reduced_mobility
     strict: bool = False  # also forbid passing unverified blocking obstacles
+    avoid: list[RoutePoint] = Field(default_factory=list, max_length=10)  # places to go round
     language: str = "ru"
 
     @field_validator("profile")

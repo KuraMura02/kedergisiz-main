@@ -101,6 +101,6 @@ async function loadReports() {
 async function loadPhotos() {
   try {
     const items = await api.myPhotos();
-    $("#photos-list").innerHTML = items.length ? `<div class="photos">${items.map((p) => `<a href="${p.url}" target="_blank" rel="noopener"><img src="${p.url}" alt="${escapeHtml(p.caption || "Фото")}" loading="lazy"></a>`).join("")}</div>` : `<p class="muted">Пока пусто.</p>`;
+    $("#photos-list").innerHTML = items.length ? `<div class="photos">${items.map((p) => `<a href="${escapeHtml(p.url)}" target="_blank" rel="noopener"><img src="${escapeHtml(p.url)}" alt="${escapeHtml(p.caption || "Фото")}" loading="lazy"></a>`).join("")}</div>` : `<p class="muted">Пока пусто.</p>`;
   } catch (e) { $("#photos-list").innerHTML = `<p class="muted">${escapeHtml(e.message)}</p>`; }
 }

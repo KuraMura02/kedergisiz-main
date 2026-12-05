@@ -194,6 +194,8 @@ class Photo(Base):
     ai_status: Mapped[str | None] = mapped_column(String(16), nullable=True)  # done|failed
     ai_error: Mapped[str | None] = mapped_column(String(512), nullable=True)
     external_labels: Mapped[list | None] = mapped_column(JSON(none_as_null=True), nullable=True)  # provider's own CV
+    # a user's panorama: real angular coverage and how it was made (see app.panorama.view)
+    pano: Mapped[dict | None] = mapped_column(JSON(none_as_null=True), nullable=True)
 
     __table_args__ = (Index("uq_photos_external", "external_source", "external_id", unique=True),)
 
@@ -246,6 +248,8 @@ class AIFinding(Base):
     reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     review_note: Mapped[str | None] = mapped_column(String(512), nullable=True)
     obstacle_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    # for panoramas: the perspective view the model looked at {yaw, pitch, fov}, picture coordinates
+    view: Mapped[dict | None] = mapped_column(JSON(none_as_null=True), nullable=True)
 
     model_config = {"protected_namespaces": ()}
 

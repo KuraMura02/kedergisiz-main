@@ -43,6 +43,8 @@ from .models import (
 )
 from .obstacle_catalog import CATALOG, label_of
 from .photos import PhotoValidationError, store_user_photo
+from .panorama import projection
+from .panorama.view import geometry_of
 from .ratelimit import rate_limit
 from .routing import loaded_graphs
 from .routing.engine import OBSTACLE_SNAP_M
@@ -116,13 +118,18 @@ async def save_photo(db: Session, *, data: bytes, building_id: str | None, entra
         )
     except PhotoValidationError as exc:
         raise HTTPException(status_code=415, detail=str(exc)) from exc
-    photo = Photo(
-        id=str(uuid.uuid4()), building_id=building_id, entrance_id=entrance_id, user_id=user_id,
-        storage_path=storage_path, caption=caption, source=source, exif_stripped=stripped, is_demo=False,
-        element=element, latitude=latitude, longitude=longitude, moderation_status="pending",
-        content_sha256=hashlib.sha256(Path(storage_path).read_bytes()).hexdigest(),
-    )
-    db.add(photo); db.commit(); db.refresh(photo)
+    try:
+        photo = Photo(
+            id=str(uuid.uuid4()), building_id=building_id, entrance_id=entrance_id, user_id=user_id,
+            storage_path=storage_path, caption=caption, source=source, exif_stripped=stripped, is_demo=False,
+            element=element, latitude=latitude, longitude=longitude, moderation_status="pending",
+            content_sha256=hashlib.sha256(Path(storage_path).read_bytes()).hexdigest(),
+        )
+        db.add(photo); db.commit()
+    except BaseException:
+        Path(storage_path).unlink(missing_ok=True)  # no record, no file
+        raise
+    db.refresh(photo)
     return photo
 
 
@@ -134,7 +141,7 @@ def external_out(p: Photo) -> dict | None:
         "source": p.external_source, "label": rules.label, "page_url": p.source_url, "image_url": p.image_url,
         "author": p.author, "license": p.license, "license_url": p.license_url,
         "captured_at": p.captured_at.isoformat() if p.captured_at else None, "heading": p.heading,
-        "is_pano": p.is_pano, "position_accuracy_m": p.position_accuracy_m, "street_name": p.street_name,
+        "is_pano": p.is_pano, "position_accuracy_m": p.position_accuracy_m or None, "street_name": p.street_name,
         "street_distance_m": p.street_distance_m, "ai_allowed": rules.ai_allowed,
         "routing_allowed": rules.routing_allowed, "terms_note": rules.note, "ai_error": p.ai_error,
         "provider_labels": p.external_labels or [],
@@ -173,6 +180,7 @@ def finding_out(f: AIFinding, photo: Photo | None, viewer: User | None) -> dict:
         "model": f.model, "analyzed_at": f.analyzed_at.isoformat(),
         "review_status": f.review_status, "confirmed_value": f.confirmed_value, "review_note": f.review_note,
         "obstacle_id": f.obstacle_id,
+        "view": f.view,
         "photo_url": photo_url(photo, viewer) if photo else None,
         "element": photo.element if photo else None,
         "external": external_out(photo) if photo else None,
@@ -196,7 +204,7 @@ def photo_out(db: Session, p: Photo, viewer: User | None) -> dict:
         "element": p.element, "element_label": ELEMENTS.get(p.element, "Другое"),
         "latitude": p.latitude, "longitude": p.longitude, "moderation_status": p.moderation_status,
         "can_manage": is_owner_or_admin(viewer, p.user_id), "created_at": p.created_at.isoformat(),
-        "external": external_out(p),
+        "external": external_out(p), "pano": geometry_of(p),
         "analysis": None if analysis is None else {
             "id": analysis.id, "model": analysis.model, "created_at": analysis.created_at.isoformat(),
             "accessibility_status": analysis.accessibility_status, "confidence": analysis.confidence,
@@ -303,7 +311,8 @@ async def upload_photos(
             saved.append(await save_photo(
                 db, data=data, building_id=building_id, entrance_id=entrance_id, user_id=user.id,
                 caption=caption, source="user", element=element, latitude=latitude, longitude=longitude))
-    except HTTPException:
+    except Exception:
+        db.rollback()
         for photo in saved:  # all or nothing
             delete_photo_records(db, photo)
         db.commit()
@@ -324,7 +333,8 @@ def photo_file(photo_id: str, exp: int | None = Query(default=None), sig: str | 
     if not path.is_file():
         raise HTTPException(status_code=404, detail="Файл фотографии отсутствует.")
     cache = "public, max-age=300" if p.moderation_status == "approved" else "private, no-store"
-    return FileResponse(path, media_type="image/jpeg", headers={"Cache-Control": cache})
+    # Vary: a copy cached for <img> must not answer the panorama viewer's cross-origin request
+    return FileResponse(path, media_type="image/jpeg", headers={"Cache-Control": cache, "Vary": "Origin"})
 
 
 @router.delete("/api/photos/{photo_id}", tags=["photos"])
@@ -397,6 +407,10 @@ def _parse_findings(result: dict) -> list[dict]:
     return out
 
 
+NOT_BLURRED = ("Лица и номера автоматически не размываются: снимок уйдёт внешнему AI-сервису как есть. "
+               "Проверьте снимок и подтвердите, что на нём нет узнаваемых лиц, читаемых номеров и документов.")
+
+
 @router.post("/api/photos/{photo_id}/analyze", tags=["ai"], dependencies=[Depends(rate_limit("ai", 12))])
 async def analyze_photo(photo_id: str, payload: AnalyzeRequest,
                         user: User = Depends(get_current_user), db: Session = Depends(get_db)):
@@ -410,6 +424,12 @@ async def analyze_photo(photo_id: str, payload: AnalyzeRequest,
         raise HTTPException(status_code=422, detail="Нужно согласие на передачу фото внешнему AI-сервису.")
     if p.moderation_status == "rejected":
         raise HTTPException(status_code=409, detail="Фото отклонено модератором.")
+    if not p.external_source:
+        if not payload.unblurred_ack:
+            raise HTTPException(status_code=422, detail=NOT_BLURRED)
+        if p.user_id != user.id and p.moderation_status != "approved":
+            raise HTTPException(status_code=409, detail=(
+                "Чужое фото можно передать на AI-анализ только после проверки и одобрения модератором."))
     reviewed = db.execute(select(AIFinding.id).where(
         AIFinding.photo_id == p.id, AIFinding.review_status == "confirmed")).first()
     if reviewed:
@@ -441,22 +461,58 @@ async def analyze_photo(photo_id: str, payload: AnalyzeRequest,
     return photo_out(db, p, user)
 
 
-async def run_analysis(db: Session, p: Photo, data: bytes, user_id: str | None) -> None:
-    """Ask the AI service about one picture and store every finding as pending."""
+async def _ask_ai(p: Photo, data: bytes) -> tuple[dict, dict, list[dict]]:
     from . import main  # tests replace main.get_ai_client
 
-    extra = {"store": False} if p.external_source else {}
-    ai = await main.get_ai_client().analyze_image(
-        data=data, filename="photo.jpg", content_type="image/jpeg", element=p.element, **extra)
+    ai = await main.get_ai_client().analyze_image(  # never a second copy of a picture in the AI service
+        data=data, filename="photo.jpg", content_type="image/jpeg", element=p.element, store=False)
     result = ai.get("result") or {}
     if not ai.get("ai_parsed", True):
         raise AIServiceError("Модель не вернула разбираемый ответ. Результат не сохранён.")
     findings = _parse_findings(result)
     if not findings:
         raise AIServiceError("AI-сервис не вернул признаки по фото (проверьте версию Inclusive Hub Maps).")
-    if p.external_source and p.is_pano:
+    return ai, result, findings
+
+
+async def _ask_ai_panorama(p: Photo, data: bytes, geometry: dict) -> tuple[dict, dict, list[dict]]:
+    """A sphere is never sent as it is: each flat view is analysed and keeps its direction."""
+    try:
+        views = await asyncio.to_thread(projection.split, data, geometry)
+    except projection.ProjectionUnavailable as exc:
+        raise AIServiceUnavailable(str(exc)) from exc
+    except (OSError, ValueError) as exc:
+        raise AIServiceError("Панораму не удалось разложить на проекции.") from exc
+    if not views:
+        raise AIServiceError("У панорамы нет достаточно заполненных направлений для анализа.")
+    detected: list[dict] = []
+    other: dict[str, dict] = {}
+    ai: dict = {}
+    for view, jpeg in views:
+        ai, _, findings = await _ask_ai(p, jpeg)  # any failure keeps nothing: no half results
         for item in findings:
-            item["limitations"] = [*item["limitations"], "панорамный снимок: искажения мешают оценке"][:10]
+            note = f"найдено на плоской проекции панорамы: поворот {round(view['yaw'])}° от центра снимка"
+            if item["detection"] == "detected":
+                detected.append({**item, "view": view, "limitations": [note, *item["limitations"]][:10]})
+            elif item["detection"] == "not_detected" or item["feature"] not in other:
+                other[item["feature"]] = item
+    seen = {item["feature"] for item in detected}
+    combined = detected + [{**item, "limitations": [*item["limitations"],
+                            f"проверены проекции панорамы: {len(views)}"][:10]}
+                           for key, item in other.items() if key not in seen]
+    result = {"views": len(views), "accessibility_status": UNCERTAIN, "confidence": 0.0,
+              "limitations": [f"Панорама разложена на {len(views)} плоских проекций (обзор "
+                              f"{round(views[0][0]['fov'])}°); что вне них, не анализировалось."]}
+    return ai, result, combined
+
+
+async def run_analysis(db: Session, p: Photo, data: bytes, user_id: str | None) -> None:
+    """Ask the AI service about one picture and store every finding as pending."""
+    geometry = geometry_of(p)
+    if geometry is None:
+        ai, result, findings = await _ask_ai(p, data)
+    else:
+        ai, result, findings = await _ask_ai_panorama(p, data, geometry)
     # A repeated analysis replaces earlier unconfirmed output.
     for old in db.execute(select(AIFinding).where(AIFinding.photo_id == p.id)).scalars():
         db.delete(old)
@@ -538,8 +594,14 @@ def review_finding(finding_id: str, payload: FindingReviewIn,
             raise HTTPException(status_code=422, detail="Укажите, что вы видите на фото: есть или нет.")
         external = photo.external_source if photo else None
         # a street picture shows the camera position, so a person must say explicitly that it blocks the way
+        # a panorama looks every way: not even "nothing seen" findings say where on the ground
+        panoramic = bool(f.view is not None or (photo and (photo.pano or photo.is_pano)))
         on_path = payload.on_path if payload.on_path is not None else bool(
-            photo and not external and photo.element in PATH_ELEMENTS)
+            photo and not external and not panoramic and photo.element in PATH_ELEMENTS)
+        if panoramic and on_path and payload.value == "present" and (
+                payload.latitude is None or payload.longitude is None):
+            raise HTTPException(status_code=422, detail=(
+                "На панораме известно только направление. Укажите координаты самого препятствия."))
         if external and on_path and payload.value == "present" and not policy(external).routing_allowed:
             raise HTTPException(status_code=422, detail=(
                 f"{policy(external).label}: условия источника не позволяют использовать снимок для маршрутов. "

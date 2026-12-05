@@ -7,6 +7,7 @@
   <meta name="description" content="Интеллектуальная навигация для людей на инвалидных колясках и с ограниченной мобильностью. AI-анализ доступности входов, доступные маршруты, обращения.">
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
         integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="">
+  <link rel="stylesheet" href="https://unpkg.com/pannellum@2.5.6/build/pannellum.css" integrity="sha256-p/HXuG8QaPIo2S8bCu+VvUHR4uEnhVFlc62/VS7ieT0=" crossorigin="">
   <link rel="stylesheet" href="/assets/styles.css">
 </head>
 <body>
@@ -49,6 +50,8 @@
         <div class="row" style="margin-top:10px">
           <button class="btn btn-primary btn-block" id="btn-route" type="button">Построить доступный маршрут</button>
           <button class="btn btn-block" id="btn-ai" type="button">Загрузить фото для AI-анализа</button>
+          <button class="btn btn-primary btn-block" id="btn-pano" type="button">Панорамный навигатор 360°</button>
+          <button class="btn btn-block" id="btn-pano-add" type="button">Добавить панораму</button>
         </div>
         <button class="btn btn-block" id="btn-place" type="button" style="margin-top:8px" aria-pressed="false">Добавить новое место</button>
         <p class="muted footer-note" id="place-hint" hidden>Нажмите на карту там, где находится объект, или
@@ -144,7 +147,7 @@
         <button class="btn" type="button" id="photo-center">Центр карты</button>
         <button class="btn" type="button" id="photo-myloc">Моё местоположение</button>
       </div>
-      <label class="check"><input type="checkbox" id="photo-consent"> Согласен(на) передать фото внешнему AI-сервису (Google Gemini). На фото нет лиц крупным планом и личных документов.</label>
+      <label class="check"><input type="checkbox" id="photo-consent"> Согласен(на) передать фото внешнему AI-сервису (Google Gemini). Лица и номера автоматически не размываются: фото уйдёт как есть. Я проверил(а), что на нём нет узнаваемых лиц, читаемых номеров и документов.</label>
       <button class="btn btn-primary btn-block" id="photo-run" type="button">Загрузить</button>
       <div id="photo-result" style="margin-top:12px" aria-live="polite"></div>
     </div>
@@ -214,18 +217,28 @@
     </div>
   </div>
 
-  <!-- Panorama navigator: the route station by station -->
+  <!-- Panorama navigator: the route walked through 360° points -->
   <section class="navview" id="nav-view" hidden role="dialog" aria-modal="true" aria-labelledby="nav-title">
     <header class="nav-head">
       <button class="btn" type="button" id="nav-close">← К карте</button>
-      <div aria-live="polite"><h2 id="nav-title" tabindex="-1"></h2><p id="nav-instruction"></p></div>
+      <div class="nav-titles" aria-live="polite"><h2 id="nav-title" tabindex="-1"></h2><p id="nav-instruction"></p><p class="muted footer-note" id="nav-segment"></p></div>
+      <label class="nav-mode">Режим
+        <select id="nav-profile">
+          <option value="wheelchair">♿ Инвалидная коляска</option>
+          <option value="reduced_mobility">Ограниченная мобильность</option>
+          <option value="foot">Пешком</option>
+          <option value="car">Автомобиль</option>
+        </select></label>
     </header>
     <div class="nav-body">
       <div class="nav-stage" id="nav-stage"></div>
       <aside class="nav-side" aria-label="Сведения об участке">
-        <div id="nav-mini" role="img" aria-label="Мини-карта: текущий участок маршрута"></div>
+        <div id="nav-mini" role="region" aria-label="Мини-карта: ваше положение на маршруте"></div>
         <h3>Препятствия и удобства на участке</h3>
         <ul class="clean" id="nav-obstacles"></ul>
+        <button class="btn btn-block" type="button" id="nav-around">Обойти этот участок</button>
+        <div id="nav-detour" aria-live="polite"></div>
+        <div id="nav-access"></div>
         <h3>Панорамы сторонних сервисов</h3>
         <div id="nav-links"></div>
         <h3>Важно</h3>
@@ -235,21 +248,47 @@
     <footer class="nav-foot">
       <p class="footer-note" id="nav-coverage"></p>
       <div class="nav-bar" id="nav-bar" aria-hidden="true"></div>
-      <p class="muted footer-note nav-legend">Полоса: зелёный — панорама, полосатый — только фото, серый — нет снимков; красная черта — препятствия.</p>
-      <label class="sr-only" for="nav-range">Номер участка</label>
+      <p class="muted footer-note nav-legend">Полоса участков: зелёный — есть панорама, полосатый — только фото, серый — нет изображений; красная черта — проверенное препятствие, пунктирная жёлтая — не подтверждённое.</p>
+      <label class="sr-only" for="nav-range">Номер точки маршрута</label>
       <input type="range" id="nav-range" min="1" value="1">
       <div class="nav-controls">
         <button class="btn" type="button" id="nav-prev">◀ Назад</button>
-        <button class="btn" type="button" id="nav-mark">Отметить препятствие здесь</button>
-        <button class="btn btn-primary" type="button" id="nav-next">Следующий участок ▶</button>
+        <button class="btn" type="button" id="nav-mark">Отметить препятствие</button>
+        <button class="btn" type="button" id="nav-jump">К панораме ⏭</button>
+        <button class="btn btn-primary" type="button" id="nav-next">Вперёд ▶</button>
       </div>
     </footer>
+  </section>
+
+  <!-- Adding our own panorama -->
+  <section class="navview" id="pano-modal" hidden role="dialog" aria-modal="true" aria-labelledby="pano-title">
+    <header class="nav-head"><button class="btn" type="button" id="pano-close">← Закрыть</button><h2 id="pano-title">Добавить панораму</h2></header>
+    <div class="pano-form">
+      <div class="field"><label for="pano-mode">Из чего панорама</label>
+        <select id="pano-mode"><option value="equirect">Готовый 360°-файл с камеры</option><option value="photos">Склеить из обычных фото</option><option value="video">Склеить из видео с поворотом</option></select></div>
+      <p class="notice info footer-note" id="pano-hint"></p>
+      <div class="field"><label for="pano-files">Файлы</label><input type="file" id="pano-files"></div>
+      <div id="pano-map" role="region" aria-label="Карта: точка съёмки"></div>
+      <p class="footer-note" id="pano-where"></p>
+      <div class="row"><button class="btn" type="button" id="pano-center">Центр карты</button>
+        <button class="btn" type="button" id="pano-myloc">Моё местоположение</button></div>
+      <label class="check"><input type="checkbox" id="pano-pick-view"> следующий клик по карте — ориентир направления</label>
+      <div class="field"><label for="pano-date">Дата съёмки (если известна)</label><input type="date" id="pano-date"></div>
+      <div class="field"><label for="pano-license">Лицензия публикации</label>
+        <select id="pano-license"><option value="cc-by-sa">CC BY-SA 4.0</option><option value="cc-by">CC BY 4.0</option><option value="cc0">CC0 (общественное достояние)</option></select></div>
+      <label class="check"><input type="checkbox" id="pano-pos-ok"> Точка съёмки на карте указана верно</label>
+      <label class="check"><input type="checkbox" id="pano-rights"> Это моя съёмка, или у меня есть право опубликовать её под выбранной лицензией</label>
+      <label class="check"><input type="checkbox" id="pano-privacy"> Я проверил(а): в кадре нет узнаваемых лиц, читаемых номеров и документов. Автоматического размытия нет, снимок публикуется как есть</label>
+      <button class="btn btn-primary btn-block" id="pano-run" type="button">Загрузить панораму</button>
+      <div id="pano-result" aria-live="polite"></div>
+    </div>
   </section>
 
   <div id="toast" class="toast" role="status" hidden></div>
 
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
           integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
+  <script src="https://unpkg.com/pannellum@2.5.6/build/pannellum.js" integrity="sha256-oosvezOf0KYCxnad8dymrUOvc7yMalvmcglxUonBKpo=" crossorigin=""></script>
   <script type="module" src="/assets/app.js"></script>
 </body>
 </html>

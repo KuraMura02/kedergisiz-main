@@ -130,3 +130,54 @@ def test_postgres_url_gets_psycopg_driver_and_production_secret_checked():
     with pytest.raises(RuntimeError):
         Settings(environment="production", jwt_secret="change-me-in-production").check_production_secrets()
     Settings(environment="production", jwt_secret="x" * 40).check_production_secrets()
+
+
+def test_railway_refuses_a_weak_secret_even_without_environment(monkeypatch):
+    from app.config import RAILWAY_VARS, Settings
+
+    for name in RAILWAY_VARS:
+        monkeypatch.delenv(name, raising=False)
+    weak = Settings(environment="development", jwt_secret="change-me-in-production")
+    weak.check_production_secrets()  # a local run stays easy
+    for name in RAILWAY_VARS:
+        monkeypatch.setenv(name, "x")
+        for secret in ("change-me-in-production", "short", "change-me-" + "x" * 40):
+            with pytest.raises(RuntimeError):
+                Settings(environment="development", jwt_secret=secret).check_production_secrets()
+        postgres = "postgresql://user@db.internal/app"
+        Settings(environment="development", jwt_secret="x" * 40, database_url=postgres).check_production_secrets()
+        with pytest.raises(RuntimeError, match="DATABASE_URL"):  # the Railway disk is not kept
+            Settings(jwt_secret="x" * 40, database_url="sqlite:///./kedergisiz.db").check_production_secrets()
+        monkeypatch.delenv(name)
+
+
+def test_a_frontend_domain_is_allowed_through_the_environment(monkeypatch):
+    from app.config import Settings
+
+    monkeypatch.setenv("CORS_ORIGINS", "https://example.vercel.app/, https://example.org")
+    assert Settings().cors_origins_list == ["https://example.vercel.app", "https://example.org"]
+    monkeypatch.setenv("DATABASE_URL", "postgres://u@db.internal/app")
+    assert Settings().database_url == "postgresql+psycopg://u@db.internal/app"
+
+
+def test_production_refuses_a_missing_empty_or_default_secret(monkeypatch):
+    from app.config import RAILWAY_VARS, Settings
+
+    for name in (*RAILWAY_VARS, "JWT_SECRET"):
+        monkeypatch.delenv(name, raising=False)
+    for environment in ("production", "PRODUCTION", " prod "):
+        with pytest.raises(RuntimeError):
+            Settings(_env_file=None, environment=environment).check_production_secrets()  # missing
+        for secret in ("", "   ", " " * 40, "change-me-in-production", "ChangeMe" + "x" * 40, "x" * 31):
+            with pytest.raises(RuntimeError):
+                Settings(environment=environment, jwt_secret=secret).check_production_secrets()
+    Settings(_env_file=None, environment="development").check_production_secrets()
+
+
+def test_the_container_is_production_and_holds_no_secret():
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[2]
+    docker = (root / "Dockerfile").read_text(encoding="utf-8")
+    assert "ENVIRONMENT=production" in docker and "JWT_SECRET=" not in docker
+    assert "**/.env" in (root / ".dockerignore").read_text(encoding="utf-8")

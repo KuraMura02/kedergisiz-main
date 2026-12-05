@@ -12,7 +12,8 @@ from pathlib import Path
 
 from PIL import Image, UnidentifiedImageError
 
-Image.MAX_IMAGE_PIXELS = 50_000_000
+MAX_PIXELS = 50_000_000
+Image.MAX_IMAGE_PIXELS = MAX_PIXELS
 
 ALLOWED = {"JPEG", "PNG", "WEBP"}
 
@@ -31,6 +32,29 @@ def _magic_ok(data: bytes) -> bool:
     return False
 
 
+def check_image(data: bytes, max_pixels: int = MAX_PIXELS) -> None:
+    """Format and size from the header alone, before any decoder allocates the picture."""
+    if not _magic_ok(data):
+        raise PhotoValidationError("Нужно изображение JPEG, PNG или WEBP.")
+    try:
+        with Image.open(io.BytesIO(data)) as probe:
+            kind, (width, height) = (probe.format or "").upper(), probe.size
+    except (UnidentifiedImageError, OSError, ValueError, Image.DecompressionBombError) as exc:
+        raise PhotoValidationError("Файл не является изображением или слишком велик.") from exc
+    if kind not in ALLOWED:
+        raise PhotoValidationError("Нужно изображение JPEG, PNG или WEBP.")
+    if width * height > max_pixels:
+        raise PhotoValidationError(f"Изображение слишком большое: больше {max_pixels // 1_000_000} мегапикселей.")
+
+
+def write_or_remove(path: Path, data: bytes) -> None:
+    try:
+        path.write_bytes(data)
+    except BaseException:
+        path.unlink(missing_ok=True)  # a full disk must not leave half a picture
+        raise
+
+
 def store_user_photo(
     data: bytes,
     *,
@@ -45,6 +69,7 @@ def store_user_photo(
         raise PhotoValidationError(f"File too large (limit {max_file_size_bytes} bytes).")
     if not _magic_ok(data):
         raise PhotoValidationError("Unsupported or corrupted image (JPEG/PNG/WEBP only).")
+    check_image(data)
     try:
         probe = Image.open(io.BytesIO(data)); probe.verify()
         img = Image.open(io.BytesIO(data))
@@ -53,7 +78,7 @@ def store_user_photo(
         img.load()
     except PhotoValidationError:
         raise
-    except (UnidentifiedImageError, OSError, ValueError) as exc:
+    except (UnidentifiedImageError, OSError, ValueError, SyntaxError, Image.DecompressionBombError) as exc:
         raise PhotoValidationError("File is not a valid image.") from exc
 
     if img.mode != "RGB":
@@ -75,5 +100,5 @@ def store_user_photo(
         raise PhotoValidationError("Invalid storage path.")
     buf = io.BytesIO()
     img.save(buf, format="JPEG", quality=85, optimize=True)  # no exif -> stripped
-    out_path.write_bytes(buf.getvalue())
+    write_or_remove(out_path, buf.getvalue())
     return str(out_path), True

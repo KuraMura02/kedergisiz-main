@@ -1,5 +1,9 @@
 /* Thin API client. Token in localStorage. No third-party keys client-side. */
-const API_BASE = ""; // same origin
+import { API_BASE } from "./config.js";
+
+// the backend returns its own file addresses relative to itself
+const absolute = (key, value) =>
+  (key === "url" || key === "photo_url") && typeof value === "string" && value.startsWith("/api/") ? API_BASE + value : value;
 
 export function getToken() { return localStorage.getItem("token"); }
 export function setToken(t) { if (t) localStorage.setItem("token", t); else localStorage.removeItem("token"); }
@@ -18,7 +22,7 @@ async function request(path, { method = "GET", body, form, auth = true, raw = fa
   if (resp.status === 204) return null;
   const text = await resp.text();
   let data = null;
-  try { data = text ? JSON.parse(text) : null; } catch { data = { detail: text }; }
+  try { data = text ? JSON.parse(text, absolute) : null; } catch { data = { detail: text }; }
   if (!resp.ok) {
     const msg = (data && (data.detail?.message || data.detail || data.message)) || `HTTP ${resp.status}`;
     const err = new Error(typeof msg === "string" ? msg : JSON.stringify(msg));
@@ -47,7 +51,8 @@ export const api = {
   obstacles: (params = {}) => request("/api/obstacles?" + new URLSearchParams(clean(params)).toString(), { auth: false }),
   addPlace: (b) => request("/api/places", { method: "POST", body: b }),
   uploadPhotos: (id, files, fields = {}) => { const f = new FormData(); files.forEach((x) => f.append("files", x)); for (const [k, v] of Object.entries(fields)) if (v != null && v !== "") f.append(k, v); return request(`/api/buildings/${id}/photos`, { method: "POST", form: f }); },
-  analyzePhoto: (id) => request(`/api/photos/${id}/analyze`, { method: "POST", body: { consent: true } }),
+  // callers must first show the "nothing is blurred" warning and get a yes
+  analyzePhoto: (id) => request(`/api/photos/${id}/analyze`, { method: "POST", body: { consent: true, unblurred_ack: true } }),
   deletePhoto: (id) => request(`/api/photos/${id}`, { method: "DELETE" }),
   osmFeatures: () => request("/api/osm/features", { auth: false }),
   imageryPhotos: (params = {}) => request("/api/imagery/photos?" + new URLSearchParams(clean(params)).toString(), { auth: false }),
@@ -69,6 +74,9 @@ export const api = {
   routeHistory: () => request("/api/routes/history"),
   route: (id) => request(`/api/routes/${id}`),
   routePanoramas: (id) => request(`/api/routes/${id}/panoramas`),
+  panorama: (id) => request(`/api/panoramas/${id}`),
+  uploadPanorama: (form) => request("/api/panoramas", { method: "POST", form }),
+  setPanoHeading: (id, heading) => request(`/api/panoramas/${id}`, { method: "PATCH", body: { heading } }),
 
   // reports
   reportCategories: () => Promise.resolve(null), // from /api/config

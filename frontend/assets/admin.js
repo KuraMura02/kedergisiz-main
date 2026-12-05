@@ -1,4 +1,5 @@
 import { api, escapeHtml, isAuthed, setToken, setUser, getUser } from "./api.js";
+import { bindPanoramaButtons, viewMeta } from "./viewer.js";
 
 const $ = (s, r = document) => r.querySelector(s);
 const STATUSES = ["accessible","partially_accessible","inaccessible","uncertain"];
@@ -12,6 +13,7 @@ let photoUrls = new Map(); // photo id -> signed URL for the administrator
 init();
 
 function init() {
+  bindPanoramaButtons((message) => alert(message));
   $("#admin-login").addEventListener("submit", doLogin);
   document.querySelectorAll("[data-tab]").forEach((b) => b.addEventListener("click", () => { tab = b.dataset.tab; syncTabs(); render(); }));
   if (isAuthed() && getUser()?.role === "admin") showAdmin();
@@ -66,7 +68,7 @@ async function renderAI() {
     <li><strong>${ST_LABEL[a.accessibility_status] || a.accessibility_status}</strong> · уверенность ${(a.confidence ?? 0).toFixed(2)} · <span class="chip">${a.review_status}</span>
       ${a.applied_to_building ? " · применено к зданию" : ""}
       <div class="muted footer-note">${new Date(a.created_at).toLocaleString()} · AI не подтверждён автоматически</div>
-      ${photoUrls.get(a.photo_id) ? `<img src="${photoUrls.get(a.photo_id)}" alt="Фото" style="max-width:200px;margin-top:6px;border-radius:8px">` : ""}
+      ${photoUrls.get(a.photo_id) ? `<img src="${escapeHtml(photoUrls.get(a.photo_id))}" alt="Фото" style="max-width:200px;margin-top:6px;border-radius:8px">` : ""}
       <div class="muted" style="margin:6px 0">${renderBarriers(a.result)}</div>
       ${a.review_status === "pending" ? `<div class="row"><button class="btn btn-primary" data-approve="${a.id}">Подтвердить</button><button class="btn btn-danger" data-reject="${a.id}">Отклонить</button></div>` : `<div class="muted">${escapeHtml(a.review_note || "")}</div>`}
     </li>`).join("")}</ul>`;
@@ -94,7 +96,10 @@ async function renderPhotos() {
   <ul class="clean">${photos.map((p) => `<li>
     <strong>${escapeHtml(p.external ? (p.external.street_name || "вне улиц карты") : (p.building_name || "без объекта"))}</strong> · ${escapeHtml(p.element_label)} · <span class="chip">${MOD[p.moderation_status] || "из открытого источника"}</span>
     ${p.external ? `<div class="footer-note"><a href="${escapeHtml(p.external.page_url)}" target="_blank" rel="noopener">${escapeHtml(p.external.label)}</a> · ${escapeHtml(p.external.author)} · ${escapeHtml(p.external.license)} · координаты — место камеры${p.external.routing_allowed ? "" : " · в маршрутах не используется"}</div>` : ""}
-    <div>${p.url ? `<a href="${p.url}" target="_blank" rel="noopener"><img src="${p.url}" alt="Фото: ${escapeHtml(p.element_label)}" style="max-width:320px;margin-top:6px;border-radius:8px"></a>` : ""}</div>
+    <div>${p.url ? `<a href="${escapeHtml(p.url)}" target="_blank" rel="noopener"><img src="${escapeHtml(p.url)}" alt="Фото: ${escapeHtml(p.element_label)}" style="max-width:320px;margin-top:6px;border-radius:8px"></a>` : ""}</div>
+    ${p.pano ? `<div class="notice info footer-note">${escapeHtml(viewMeta(p))}${p.latitude != null ? `<br>Точка съёмки: <a href="https://www.openstreetmap.org/?mlat=${Number(p.latitude)}&mlon=${Number(p.longitude)}#map=19/${Number(p.latitude)}/${Number(p.longitude)}" target="_blank" rel="noopener">${Number(p.latitude).toFixed(6)}, ${Number(p.longitude).toFixed(6)}</a>` : ""}
+      ${p.external ? "" : "<br>Одобряя, вы подтверждаете, что панорама снята в этой точке и в кадре нет лиц и номеров крупным планом."}
+      ${p.url ? `<br><button class="btn" type="button" data-open-pano="${p.id}">Открыть панораму</button>` : ""}</div>` : ""}
     <div class="row" style="margin:8px 0">
       ${!p.external && p.moderation_status !== "approved" ? `<button class="btn btn-primary" data-mod="approved" data-photo-id="${p.id}">Одобрить фото</button>` : ""}
       ${p.moderation_status !== "rejected" ? `<button class="btn" data-mod="rejected" data-photo-id="${p.id}">Отклонить фото</button>` : ""}
@@ -115,15 +120,17 @@ function reviewRow(f, p) {
   const onPath = !p.external && ["sidewalk", "crossing"].includes(p.element);
   const types = (config.obstacle_types || []).map((x) => `<option value="${x.type}">${escapeHtml(x.label)}</option>`).join("");
   const label = escapeHtml(f.label);
+  const panoramic = Boolean(f.view || p.pano); // the camera point is not where the thing stands
   return `<form class="review" data-finding="${f.id}">${head}
+    ${panoramic ? `<p class="muted footer-note">Панорама: ${f.view ? `известно только направление (поворот ${Math.round(f.view.yaw)}° от центра снимка)` : "направление и место не определены"}. Для метки на пути укажите координаты самого препятствия.</p>` : ""}
     <div class="row">
       <label>На фото на самом деле <select name="value"><option value="">— выберите —</option><option value="present">есть</option><option value="absent">нет</option></select></label>
       <label class="check"><input type="checkbox" name="on_path" ${onPath ? "checked" : ""}> это на пути (метка на карте)</label>
     </div>
     <div class="row">
       <select name="obstacle_type" aria-label="Тип метки: ${label}"><option value="">тип метки по признаку</option>${types}</select>
-      <input name="latitude" type="number" step="any" placeholder="широта" aria-label="Широта: ${label}" value="${p.latitude ?? ""}">
-      <input name="longitude" type="number" step="any" placeholder="долгота" aria-label="Долгота: ${label}" value="${p.longitude ?? ""}">
+      <input name="latitude" type="number" step="any" placeholder="широта" aria-label="Широта: ${label}" value="${panoramic ? "" : p.latitude ?? ""}">
+      <input name="longitude" type="number" step="any" placeholder="долгота" aria-label="Долгота: ${label}" value="${panoramic ? "" : p.longitude ?? ""}">
     </div>
     <div class="row">
       <select name="entrance_status" aria-label="Статус входа: ${label}"><option value="">статус входа не менять</option>${STATUSES.map((s) => `<option value="${s}">вход: ${ST_LABEL[s]}</option>`).join("")}</select>
@@ -148,7 +155,7 @@ async function renderReports() {
   return `<h2>Обращения</h2><ul class="clean">${list.map((r) => `
     <li data-report="${r.id}"><strong>${escapeHtml(r.number)}</strong> · ${escapeHtml(r.category_label)} · <span class="chip">${escapeHtml(r.status_label)}</span>
       <div class="muted">${escapeHtml(r.description || "")}</div>
-      ${photoUrls.get(r.photo_id) ? `<img src="${photoUrls.get(r.photo_id)}" alt="Фото обращения" style="max-width:200px;margin-top:6px;border-radius:8px">` : ""}
+      ${photoUrls.get(r.photo_id) ? `<img src="${escapeHtml(photoUrls.get(r.photo_id))}" alt="Фото обращения" style="max-width:200px;margin-top:6px;border-radius:8px">` : ""}
       <div class="row" style="margin-top:8px;align-items:center">
         <select data-rs>${REPORT_STATUS.map((s) => `<option value="${s}" ${s === r.status ? "selected" : ""}>${RS_LABEL[s]}</option>`).join("")}</select>
         <input type="text" placeholder="Примечание / объяснение (обязательно при отклонении)" data-rnote>

@@ -27,6 +27,16 @@ Photos and the database are local runtime data and are **not** in Git.
 For AI analysis run the second service (`inclusive-hub-maps`) with `GEMINI_API_KEY` set:
 `uvicorn app.main:app --port 8000`. Without it, photos are saved and the site says analysis is unavailable.
 
+## Panorama navigator (360°)
+
+Build a route, then press «Панорамный навигатор 360°»: the route is walked point by point in a 360° viewer
+(Pannellum) with a compass, obstacle and AI marks, detours and a wheelchair view. Where no real panorama is bound
+to a place the screen says so. «Добавить панораму» accepts a 360° camera file, overlapping photos or a turning
+video (stitched with OpenCV); it appears for others after admin approval. No open panoramas of Kyzylorda are known.
+Details, a test scenario on real open panoramas and limitations: `docs/PANORAMA_NAVIGATOR.md`, section 11.
+
+After updating: `pip install -r backend/requirements.txt`, `alembic upgrade head` (PostgreSQL), restart the server.
+
 ## Automatic photo collection
 
 While the server runs it scans the city (`OSM_REGION_BBOX`) on open sources, re-asking an area only after
@@ -82,7 +92,7 @@ An unmoderated image is shown only to its author and administrators. On Railway 
 
 - Default **OSM + Leaflet** (license-compliant, no key). Markers: accessible / partially / inaccessible / uncertain / obstacle / kerb-lowered & blocked crossings / alternative entrances; unverified shown dashed.
 - Object card: name, address, photos, status, barriers, last check, source, AI report, org contact (if known), call, **Сообщить о проблеме**, **Сохранить**, route, entrances, alternative entrance instructions, links to third-party panoramas.
-- **Panorama navigator (stage 1):** after building a route, «Пройти маршрут по снимкам» walks it in stations of up to 30 m (`GET /api/routes/{id}/panoramas`). Only real, permitted pictures are shown; empty stations say so. There is no 360° viewer yet: it needs our own capture (`docs/PANORAMA_NAVIGATOR.md`). Permission letters: `docs/PERMISSION_REQUESTS.md`.
+- **Panorama navigator (stage 1):** after building a route, «Пройти маршрут по снимкам» walks it in stations cut along the real route geometry (instruction step, way type, junction, turn; no fixed length) (`GET /api/routes/{id}/panoramas`). A picture is shown only if its position and camera direction fit the station; otherwise it is listed with the reason, without the image. Ordinary photos are never called panoramas. There is no 360° viewer yet: it needs our own capture (`docs/PANORAMA_NAVIGATOR.md`). Permission letters: `docs/PERMISSION_REQUESTS.md`.
 
 ## Accessible routing (§4)
 
@@ -111,7 +121,8 @@ Auth: `POST /api/auth/register`, `POST /api/auth/login`, `GET /api/auth/me`, `PA
 Buildings: `GET /api/buildings` (q/status/verified/category/geo), `GET /api/buildings/{id}`, `GET /api/buildings/{id}/entrances`, `POST /api/buildings/{id}/entrances`, `POST /api/buildings/{id}/photos`.
 Obstacles: `GET /api/obstacles`, `POST /api/obstacles`, `POST /api/obstacles/{id}/confirm`; admin `…/verify`, `POST /api/admin/reports/{id}/obstacle`. Routing: `GET /api/routing/status`. Photos: `GET /api/photos/{id}/file`.
 **AI (§13):** `POST /api/ai/analyze`, `GET /api/ai/analyses/{id}`.
-Routes: `POST /api/routes`, `GET /api/routes/history`, `GET /api/routes/{id}`.
+Routes: `POST /api/routes` (optional `avoid`), `GET /api/routes/history`, `GET /api/routes/{id}`, `GET /api/routes/{id}/panoramas`.
+Panoramas: `POST /api/panoramas`, `GET /api/panoramas/{id}`, `PATCH /api/panoramas/{id}`.
 Reports (§7): `POST /api/reports`, `POST /api/reports/with-photo`, `GET /api/reports/{number}`, `POST /api/reports/{id}/photo`, `GET /api/me/reports`.
 Saved: `GET/POST /api/me/saved-places`, `DELETE /api/me/saved-places/{id}`. Photos: `GET /api/me/photos`.
 Admin `/api/admin/*` (role admin): buildings, entrances, AI queue + review, reports + status, obstacles, `stats/barriers`, `accessibility-changes`.
@@ -119,7 +130,7 @@ Full OpenAPI: `/docs`.
 
 ## Database (§12) — PostgreSQL
 
-Tables: `users, organizations, buildings, entrances, accessibility_features, inspections, photos, ai_analysis, routes, route_segments, obstacles, reports, saved_places` + `report_status_history, accessibility_changes, obstacle_confirmations`. Alembic migrations `0001_init`, `0002_routing_obstacles`. `alembic upgrade head`. Portable (PostgreSQL + SQLite).
+Tables: `users, organizations, buildings, entrances, accessibility_features, inspections, photos, ai_analysis, routes, route_segments, obstacles, reports, saved_places` + `report_status_history, accessibility_changes, obstacle_confirmations`. Alembic migrations `0001_init` … `0005_panoramas`. `alembic upgrade head`. Portable (PostgreSQL + SQLite).
 
 ## Local run
 
@@ -148,9 +159,19 @@ From `backend/`: `../.venv/Scripts/python -m pip install pytest`, then `../.venv
 1. Separate repo `kedergisiz-main`. Builder **Dockerfile** (`railway.toml`). `PORT` injected.
 2. Add **PostgreSQL** plugin → set `DATABASE_URL`. Variables: `JWT_SECRET`, `INCLUSIVE_HUB_MAPS_URL` (public URL of inclusive-hub-maps), `INCLUSIVE_HUB_MAPS_TOKEN`, `MAPS_PROVIDER`, `GOOGLE_MAPS_API_KEY`, `PHOTO_STORAGE_DIR`, `CORS_ORIGINS`. **No real keys in repo.**
    Also set `ENVIRONMENT=production`, `SEED_DEMO_DATA=false`, `OSM_AUTO_IMPORT=true` and add a volume at `/app/backend/data/osm`.
+   `DATABASE_URL` must be PostgreSQL on Railway (SQLite is refused). With a volume set `RAILWAY_RUN_UID=0` (the image runs as a non-root user). `JWT_SECRET` is required (random, 32+ characters): the image runs as production and, like anything on Railway, refuses to start without it. A failed Alembic migration also stops the start. Photos need a volume at `/app/backend/storage`.
    Before a public launch read `docs/DATA_SOURCES.md` §7 (personal data location in Kazakhstan).
-3. `start.sh` runs `alembic upgrade head` + uvicorn. Persistent volume for `PHOTO_STORAGE_DIR`. Healthcheck `/api/health`.
+3. `start.sh` runs `alembic upgrade head` and only then uvicorn. Persistent volume for `PHOTO_STORAGE_DIR`. Healthcheck `/api/health`.
 4. Deploy `inclusive-hub-maps` **separately**; point `INCLUSIVE_HUB_MAPS_URL` to its public URL. Verify public URL `/api/health` before claiming live. **Not deployed here.**
+5. `.github/workflows/docker.yml` builds and starts the image on Linux; it publishes and deploys nothing. Photos are not blurred automatically: a user photo goes to the AI only after an explicit warning and consent.
+
+## Frontend on Vercel (optional)
+
+The backend already serves the frontend. To host the same files on Vercel instead:
+
+1. Vercel project: Root Directory `frontend`, Framework Preset **Other**; `frontend/vercel.json` sets the build command (`node build-config.mjs`), output directory (`.`) and clean URLs (`/admin`, `/cabinet`).
+2. Vercel variable `KEDERGIZIS_API_URL` = public `https://` address of the backend (the build fails without it). It is public, never a secret.
+3. Backend variable `CORS_ORIGINS` = the Vercel address, then redeploy the backend.
 
 ## Structure
 

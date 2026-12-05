@@ -5,6 +5,8 @@ import { EVIDENCE, evidenceChip, photoBlock, bindPhotoActions, initUpload, openU
 import { initImagery, openPhoto } from "./imagery.js";
 import { panoramaLinks } from "./links.js";
 import { initNavigator, openNavigator } from "./panorama.js";
+import { initPanoUpload, openPanoUpload } from "./panoupload.js";
+import { bindPanoramaButtons } from "./viewer.js";
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
@@ -13,6 +15,8 @@ let map, layerBuildings, layerObstacles, layerRoute, layerEnt, layerOsm, config;
 let pointCallback = null;
 let placePoint = null;
 let shownRoute = null; // {route, obstacles: Map}
+let currentRoute = null; // the route drawn on the map
+let wantPanorama = false; // open the panorama navigator as soon as a route is built
 let allBuildings = [];
 let pickMode = null; // 'origin' | 'dest' | 'mark' | null
 let markPoint = null;
@@ -40,9 +44,19 @@ async function init() {
     openCard: () => { const panel = $("#card"); panel.hidden = false; panel.scrollIntoView({ block: "nearest" }); return panel; },
     routeTo: (lat, lng) => { setDest(lat, lng, "Точка снимка"); showRoutePanel(); },
   });
-  initNavigator({
+  const tiles = {
     tileUrl: config.osm_tile_url || "https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png",
     attribution: config.osm_attribution || "&copy; OpenStreetMap contributors",
+  };
+  initPanoUpload({ ...tiles, center: () => map.getCenter(), toast });
+  bindPanoramaButtons(toast);
+  initNavigator({
+    showRoute: async (route) => {
+      $("#profile").value = route.profile;
+      renderRoute(route);
+      shownRoute = { distance: route.distance_m, obstacles: await verifiedObstacles() };
+    },
+    ...tiles,
     toast,
     markAt: (lat, lng) => {
       if (!requireAuth(() => {})) return;
@@ -299,7 +313,7 @@ async function openBuilding(id) {
       <h3>Снимки улицы рядом</h3>
       <p class="muted footer-note">Из открытых источников, до 60 м. Это не доказательство доступности объекта или его входа.</p>
       ${(b.nearby_street_photos || []).length ? `<ul class="clean">${b.nearby_street_photos.map((p) => `<li>
-        <button class="btn btn-block" type="button" data-near="${p.id}">${p.url ? `<img class="near-thumb" src="${p.url}" alt="" loading="lazy">` : ""}
+        <button class="btn btn-block" type="button" data-near="${p.id}">${p.url ? `<img class="near-thumb" src="${escapeHtml(p.url)}" alt="" loading="lazy">` : ""}
         ${escapeHtml(p.external.label)} · ${p.distance_m} м${p.camera_faces_place === true ? " · камера в сторону объекта" : ""} · ${p.analysis ? "есть AI-анализ" : "без анализа"}</button></li>`).join("")}</ul>`
         : `<p class="muted">Нет фотографий.</p>`}
 
@@ -380,6 +394,7 @@ async function buildRoute() {
     });
     renderRoute(route);
     shownRoute = { distance: route.distance_m, obstacles: await verifiedObstacles() };
+    if (wantPanorama && route.status !== "unavailable") { wantPanorama = false; openNavigator(route); }
   } catch (e) { out.innerHTML = `<p class="notice bad">${escapeHtml(e.message)}</p>`; }
 }
 
@@ -417,6 +432,7 @@ const ROUTE_STATUS = {
 };
 
 function renderRoute(r) {
+  currentRoute = r;
   layerRoute.clearLayers();
   const pts = r.geometry || [];
   const drawn = (r.steps || []).filter((s) => s.geometry);
@@ -444,7 +460,7 @@ function renderRoute(r) {
   $("#route-result").innerHTML = `
     <div class="notice ${tone}"><strong>${escapeHtml(headline)}</strong><br>
       ${Math.round(r.distance_m)} м${minutes}${mobility ? `<br>${t("notFullyVerified")}.` : ""}</div>
-    ${r.status === "unavailable" ? "" : `<button type="button" class="btn btn-primary btn-block" id="route-walk" style="margin-bottom:10px">Пройти маршрут по снимкам</button>`}
+    ${r.status === "unavailable" ? "" : `<button type="button" class="btn btn-primary btn-block" id="route-walk" style="margin-bottom:10px">Панорамный навигатор 360°</button>`}
     ${mobility && coverage != null ? `<label class="muted" for="coverage">Известны данные о покрытии: ${coverage}% пути</label>
       <progress id="coverage" max="100" value="${coverage}"></progress>` : ""}
     ${chosen && mobility ? `<div class="notice info"><strong>${t("chosenEntrance")}:</strong> ${escapeHtml(chosen.name)}
@@ -573,6 +589,13 @@ function bindUI() {
   $("#search").addEventListener("keydown", (e) => { if (e.key === "Enter") refreshBuildings(); });
   $("#filter-status").addEventListener("change", refreshBuildings);
   $("#btn-route").addEventListener("click", showRoutePanel);
+  $("#btn-pano").addEventListener("click", () => {
+    if (currentRoute && currentRoute.status !== "unavailable") { openNavigator(currentRoute); return; }
+    wantPanorama = true;
+    showRoutePanel();
+    toast("Укажите «откуда» и «куда» и постройте маршрут: панорамный режим откроется по нему");
+  });
+  $("#btn-pano-add").addEventListener("click", () => openPanoUpload({}));
   $("#btn-mark").addEventListener("click", toggleMarkMode);
   $("#mark-center").addEventListener("click", () => { const c = map.getCenter(); openMark(c.lat, c.lng); });
   $("#mark-form").addEventListener("submit", submitMark);

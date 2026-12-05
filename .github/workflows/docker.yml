@@ -1,0 +1,69 @@
+# Builds the Linux image and starts it. Nothing is published, pushed or deployed.
+name: docker
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_HOST_AUTH_METHOD: trust # throwaway database inside this job only
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build the image
+        run: docker build -t kedergisiz:ci .
+
+      - name: Libraries load inside the image
+        run: docker run --rm kedergisiz:ci python -c "import cv2, numpy, PIL, psycopg, bcrypt; print(cv2.__version__, numpy.__version__)"
+
+      - name: The image holds no database, pictures or environment files
+        run: >-
+          docker run --rm kedergisiz:ci sh -c
+          'found=$(find /app -name "*.db" -o -name "*.sqlite3" -o -name ".env" -o -path "*storage/photos/*"); echo "$found"; test -z "$found"'
+
+      - name: Tests inside the image (stitching and projections on Linux)
+        run: >-
+          docker run --rm --user root
+          -v "$PWD/backend/tests:/app/backend/tests:ro"
+          -v "$PWD/Dockerfile:/app/Dockerfile:ro"
+          -v "$PWD/.dockerignore:/app/.dockerignore:ro"
+          -w /app/backend kedergisiz:ci
+          sh -c "pip install -q pytest && python -m pytest -q -p no:cacheprovider tests"
+
+      - name: Refuses to start without a secret
+        run: |
+          set +e
+          timeout 120 docker run --rm kedergisiz:ci > start.log 2>&1
+          code=$?
+          cat start.log
+          test $code -ne 0 && test $code -ne 124 && grep -q "Set a random JWT_SECRET" start.log
+
+      - name: Refuses to start when the migration fails
+        run: |
+          set +e
+          timeout 120 docker run --rm --network host -e JWT_SECRET="$(openssl rand -hex 32)" \
+            -e DATABASE_URL=postgresql://postgres@127.0.0.1:1/none kedergisiz:ci > start.log 2>&1
+          code=$?
+          tail -5 start.log
+          test $code -ne 0 && test $code -ne 124 && ! grep -q "Uvicorn running" start.log
+
+      - name: Starts on PostgreSQL, migrated and without demo data
+        run: |
+          docker run -d --name app --network host -e PORT=8095 -e JWT_SECRET="$(openssl rand -hex 32)" \
+            -e DATABASE_URL=postgresql://postgres@127.0.0.1:5432/postgres \
+            -e IMAGERY_AUTO_SCAN=false -e OSM_AUTO_IMPORT=false kedergisiz:ci
+          trap 'docker logs app; docker rm -f app' EXIT
+          curl --fail --silent --retry 30 --retry-delay 2 --retry-all-errors http://127.0.0.1:8095/api/health
+          test "$(curl --fail --silent http://127.0.0.1:8095/api/buildings)" = "[]"
+          docker exec -w /app/backend app alembic -c alembic.ini current | grep -q "(head)"
+
+      - name: Browser libraries (Leaflet, Pannellum) are reachable and unchanged
+        run: python3 scripts/check_cdn.py

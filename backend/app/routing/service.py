@@ -121,14 +121,18 @@ async def _external_route(profile: str, origin, destination) -> dict | None:
 
 
 # ---------------- helpers ----------------
-def _local_route(profile, origin, destination, obstacles, strict) -> tuple[Graph, Path, Path | None] | str:
+class NoDetour(Exception):
+    """The street data offers no way round the places the traveller wants to avoid."""
+
+
+def _local_route(profile, origin, destination, obstacles, strict, avoid=()) -> tuple[Graph, Path, Path | None] | str:
     """Returns (graph, path, plain_foot_path) or a reason string why local routing is impossible."""
     graphs = [g for g in loaded_graphs() if g.contains(*origin) and g.contains(*destination)]
     if not graphs:
         return "Локальные данные OSM для этого района не загружены."
     for graph in graphs:
         try:
-            path = find_path(graph, profile, origin, destination, obstacles, strict=strict)
+            path = find_path(graph, profile, origin, destination, obstacles, strict=strict, avoid=list(avoid))
         except OutOfCoverage:
             continue
         if path is None:
@@ -236,7 +240,7 @@ def _path_segments(path: Path, profile: str) -> tuple[list[RouteSegment], list[d
 async def build_accessible_route(
     db: Session, *, origin: tuple[float, float], origin_name: str | None, destination: tuple[float, float],
     destination_name: str | None, destination_building_id: str | None, profile: str, user_id: str | None,
-    strict: bool = False,
+    strict: bool = False, avoid: list[tuple[float, float]] | None = None,
 ) -> Route:
     building = db.get(Building, destination_building_id) if destination_building_id else None
     chosen = choose_entrance(db, building, origin, profile)
@@ -254,7 +258,9 @@ async def build_accessible_route(
     comparison = None
     coverage: float | None = None
 
-    local = await run_in_threadpool(_local_route, profile, origin, target, obstacles, strict)
+    local = await run_in_threadpool(_local_route, profile, origin, target, obstacles, strict, avoid or ())
+    if avoid and isinstance(local, str):  # an outside service or a straight line cannot promise a detour
+        raise NoDetour("Обход по данным OpenStreetMap не найден.")
     if not isinstance(local, str):
         graph, path, foot = local
         geometry = path.geometry
@@ -356,6 +362,7 @@ async def build_accessible_route(
         summary=" ".join(summary), warnings=list(dict.fromkeys(warnings)), geometry=[list(p) for p in geometry],
         base_provider=provider, segments=segments, status=status,
         details={"data_coverage": coverage, "reasons": reasons, "steps": steps, "comparison": comparison,
+                 "avoid": [list(p) for p in avoid or []],
                  "barriers": [{"id": o.id, "type": o.type, "label": label_of(o.type), "lat": o.latitude,
                                "lng": o.longitude, "verified": o.verified, "is_demo": o.is_demo} for o in on_path]},
     )

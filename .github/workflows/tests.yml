@@ -13,4 +13,3 @@ jobs:
       - run: pip install -r backend/requirements.txt pytest
       - run: python -m pytest -q tests
         working-directory: backend
-      - run: docker build .

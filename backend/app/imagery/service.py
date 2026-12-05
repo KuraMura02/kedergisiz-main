@@ -13,11 +13,12 @@ import io
 import logging
 import threading
 from collections import Counter
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 
 import httpx
 from PIL import Image
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
 from ..ai_client import AIServiceError, AIServiceUnavailable
@@ -126,10 +127,24 @@ class _Index:
         return False
 
 
+def _web(url: str | None) -> bool:
+    return bool(url) and url.startswith("https://") and not any(c in url for c in "\"'<> \\")
+
+
 def store_images(db: Session, images: list[ExternalImage], index: _Index) -> int:
     south, west, north, east = city_bbox()
     added = 0
     for image in images:
+        if image.heading is not None and (image.source, image.external_id) in index.ids:
+            # Known picture: fill in a camera direction we did not read before.
+            db.execute(update(Photo).where(Photo.external_source == image.source, Photo.external_id == image.external_id,
+                                           Photo.heading.is_(None)).values(heading=image.heading))
+        if not all(_web(u) for u in (image.source_url, image.thumb_url, image.image_url)):
+            continue  # a source (any federated server) must not put script or local addresses into the page
+        if image.license_url and image.license_url.startswith("http://"):
+            image = replace(image, license_url="https://" + image.license_url[len("http://"):])
+        if not _web(image.license_url):
+            image = replace(image, license_url=image.source_url)
         if not (south <= image.latitude <= north and west <= image.longitude <= east) or index.duplicate(image):
             continue
         street, distance = match_street(image.latitude, image.longitude)
@@ -264,7 +279,8 @@ def fetch_for_analysis(photo: Photo) -> bytes:
     try:
         img = Image.open(io.BytesIO(data)); img.load()
         img = img.convert("RGB")
-        img.thumbnail((settings.max_image_dimension, settings.max_image_dimension))
+        side = settings.pano_max_width if photo.is_pano else settings.max_image_dimension
+        img.thumbnail((side, side))
     except (OSError, ValueError, Image.DecompressionBombError) as exc:
         raise SourceError(f"{photo.external_source}: not a readable image") from exc
     out = io.BytesIO()
@@ -276,9 +292,11 @@ def fetch_for_analysis(photo: Photo) -> bytes:
 # automatic AI analysis
 # --------------------------------------------------------------------------
 def analysed_today(db: Session) -> int:
+    """AI requests spent today on external pictures (a panorama costs one per flat view)."""
     start = now().replace(hour=0, minute=0, second=0, microsecond=0)
-    return db.execute(select(func.count()).select_from(AIAnalysis).join(Photo, Photo.id == AIAnalysis.photo_id)
-                      .where(Photo.external_source.is_not(None), AIAnalysis.created_at >= start)).scalar_one()
+    results = db.execute(select(AIAnalysis.result).join(Photo, Photo.id == AIAnalysis.photo_id)
+                         .where(Photo.external_source.is_not(None), AIAnalysis.created_at >= start)).scalars()
+    return sum(int((r or {}).get("views") or 1) for r in results)
 
 
 def analysis_queue(db: Session, limit: int) -> list[Photo]:
@@ -321,6 +339,10 @@ def analyze_pending(session_factory, limit: int | None = None, stop: threading.E
             for number, photo in enumerate(analysis_queue(db, left)):
                 if stop is not None and stop.is_set():
                     break
+                cost = 4 if photo.is_pano else 1
+                if cost > left:
+                    continue
+                left -= cost
                 if number:
                     (stop or threading.Event()).wait(DOWNLOAD_PAUSE_S)
                 try:

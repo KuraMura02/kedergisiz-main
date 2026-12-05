@@ -11,3 +11,5 @@ Dockerfile text eol=lf
 *.gz binary
 *.jpg binary
 *.png binary
+*.mjs text eol=lf
+*.json text eol=lf

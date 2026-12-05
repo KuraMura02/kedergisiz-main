@@ -111,8 +111,9 @@ def grid(source: str, bbox: BBox, size_m: float) -> list[Tile]:
     dlat = size_m / 111_320
     dlng = size_m / (111_320 * math.cos(math.radians((south + north) / 2)))
     rows, cols = max(1, math.ceil((north - south) / dlat)), max(1, math.ceil((east - west) / dlng))
+    # never ask beyond the area: a dense neighbourhood outside it would use up the source's result limit
     return [Tile(source, f"{r}x{c}", round(south + r * dlat, 6), round(west + c * dlng, 6),
-                 round(south + (r + 1) * dlat, 6), round(west + (c + 1) * dlng, 6))
+                 round(min(north, south + (r + 1) * dlat), 6), round(min(east, west + (c + 1) * dlng), 6))
             for r in range(rows) for c in range(cols)]
 
 
@@ -218,8 +219,9 @@ class KartaView(Source):
             thumb_url=thumb, image_url=image,
             author=user.get("username") or "участник KartaView (имя — на странице снимка)",
             license=CC_BY_SA[0], license_url=CC_BY_SA[1], captured_at=_date(item.get("shotDate")),
-            heading=_float(item.get("heading")), is_pano=item.get("projection") not in (None, "PLANE"),
-            accuracy_m=_float(item.get("gpsAccuracy")), sequence_id=str(item.get("sequenceId") or "") or None)
+            heading=_float(item.get("heading")), is_pano=item.get("projection") == "SPHERE",  # only a full sphere
+            accuracy_m=_float(item.get("gpsAccuracy")) or None,  # 0 means "not reported"
+            sequence_id=str(item.get("sequenceId") or "") or None)
 
 
 class Panoramax(Source):
@@ -228,12 +230,27 @@ class Panoramax(Source):
     limit = 1000
     tile_size_m = 4500.0
 
-    def fetch(self, tile: Tile) -> TileResult:
+    max_splits = 2  # a full answer is asked again in quarters, at most this many levels deep
+
+    def fetch(self, tile: Tile, depth: int = 0) -> TileResult:
         body = self._json(self.url, {"bbox": f"{tile.west},{tile.south},{tile.east},{tile.north}",
                                      "limit": self.limit})
         features = body.get("features") or []
         images = [i for i in (self.parse(f) for f in features) if i]
-        return TileResult(images, truncated=len(features) >= self.limit)
+        if len(features) < self.limit:
+            return TileResult(images)
+        if depth >= self.max_splits:
+            return TileResult(images, truncated=True)
+        lat, lng = tile.center
+        found = {i.external_id: i for i in images}
+        truncated = False
+        for south, north in ((tile.south, lat), (lat, tile.north)):
+            for west, east in ((tile.west, lng), (lng, tile.east)):
+                time.sleep(self.pause_s)
+                part = self.fetch(Tile(tile.source, tile.key, south, west, north, east), depth + 1)
+                found.update((i.external_id, i) for i in part.images)
+                truncated = truncated or part.truncated
+        return TileResult(list(found.values()), truncated=truncated)
 
     def parse(self, item: dict) -> ExternalImage | None:
         coords = (item.get("geometry") or {}).get("coordinates") or []
@@ -255,7 +272,20 @@ class Panoramax(Source):
             thumb_url=thumb, image_url=image, author=", ".join(authors) or "участник Panoramax",
             license=name, license_url=licence.get("href") or CC_BY_SA[1], captured_at=_date(props.get("datetime")),
             heading=_float(props.get("view:azimuth")), is_pano=fov == 360,
-            accuracy_m=_float(props.get("quality:horizontal_accuracy")), sequence_id=item.get("collection"))
+            accuracy_m=_float(props.get("quality:horizontal_accuracy")) or None, sequence_id=item.get("collection"))
+
+
+def _camera_direction(metadata) -> float | None:
+    """EXIF GPSImgDirection relative to true north; anything else stays unknown."""
+    values = {m.get("name"): m.get("value") for m in metadata or [] if isinstance(m, dict)}
+    if values.get("GPSImgDirectionRef") != "T":
+        return None
+    try:
+        top, _, bottom = str(values.get("GPSImgDirection")).partition("/")
+        degrees = float(top) / float(bottom or 1)
+    except (ValueError, ZeroDivisionError):
+        return None
+    return degrees if 0 <= degrees <= 360 else None
 
 
 class Commons(Source):
@@ -281,7 +311,7 @@ class Commons(Source):
             time.sleep(self.pause_s)
             pages = self._json(self.url, {
                 "action": "query", "pageids": "|".join(map(str, ids[start:start + 50])), "prop": "imageinfo",
-                "iiprop": "url|mime|extmetadata", "iiurlwidth": 1280, "format": "json"}).get("query", {}).get("pages", {})
+                "iiprop": "url|mime|extmetadata|commonmetadata", "iiurlwidth": 1280, "format": "json"}).get("query", {}).get("pages", {})
             for key, page in pages.items():
                 image = self.parse(points.get(int(key)), page)
                 if image:
@@ -304,6 +334,7 @@ class Commons(Source):
             source_url=info.get("descriptionurl"), thumb_url=thumb, image_url=thumb,
             author=author[:250] or "автор указан на странице файла", license=licence,
             license_url=meta.get("LicenseUrl") or info.get("descriptionurl"), captured_at=_date(taken),
+            heading=_camera_direction(info.get("commonmetadata")),
             title=point.get("title", "")[5:250])
 
 

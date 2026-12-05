@@ -26,6 +26,8 @@ from .profiles import (
 )
 
 MAX_SNAP_M = 300.0
+AVOID_M = 8.0  # ways this close to a place to be avoided are not used
+DETOUR_SNAP_M = 20.0
 OBSTACLE_SNAP_M = 20.0
 OBSTACLE_TIE_M = 3.0
 RELAXED_BLOCK_COST_S = 1800.0
@@ -86,7 +88,7 @@ def attach_obstacles(graph: Graph, obstacles: list[ObstacleInfo]) -> dict[int, l
     return overlay
 
 
-def _snap(graph: Graph, profile: str, origin, destination):
+def _snap(graph: Graph, profile: str, origin, destination, banned: set[int] = frozenset()):
     """Pick start/goal projections lying in the same connected component."""
     network = "car" if profile == "car" else "ped"
     network_profile = "car" if profile == "car" else "foot"
@@ -96,7 +98,7 @@ def _snap(graph: Graph, profile: str, origin, destination):
         out = []
         for d, index, t, p in graph.edges_near(point[0], point[1], MAX_SNAP_M):
             way = assess_way(profile, graph.edges[index].tags)
-            if way.usable:
+            if way.usable and index not in banned:
                 out.append((d + (100.0 if way.blockers else 0.0), d, index, t, p))
         out.sort(key=lambda c: c[0])
         best: dict[int, tuple] = {}
@@ -115,20 +117,31 @@ def _snap(graph: Graph, profile: str, origin, destination):
 
 
 def find_path(graph: Graph, profile: str, origin: tuple[float, float], destination: tuple[float, float],
-              obstacles: list[ObstacleInfo] | None = None, *, strict: bool = False) -> Path | None:
-    """Barrier-free path if one exists; otherwise the least-bad path flagged `relaxed`."""
+              obstacles: list[ObstacleInfo] | None = None, *, strict: bool = False,
+              avoid: list[tuple[float, float]] | None = None) -> Path | None:
+    """Barrier-free path if one exists; otherwise the least-bad path flagged `relaxed`.
+
+    Ways passing a place in `avoid` are excluded completely, also from the relaxed search.
+    """
     overlay = attach_obstacles(graph, obstacles or [])
-    snapped = _snap(graph, profile, origin, destination)
+    banned = {item[1] for point in avoid or () for item in graph.edges_near(point[0], point[1], AVOID_M)}
+    snapped = _snap(graph, profile, origin, destination, banned)
     if snapped is None:
         return None
+    if banned:
+        usual = _snap(graph, profile, origin, destination)
+        # a "detour" that quietly starts or ends somewhere else is not a detour
+        if usual and any(snapped[i][1] > usual[i][1] + DETOUR_SNAP_M for i in (0, 1)):
+            return None
     for relaxed in (False, True):
-        path = _search(graph, profile, snapped, overlay, strict, relaxed)
+        path = _search(graph, profile, snapped, overlay, strict, relaxed, banned)
         if path is not None:
             return path
     return None
 
 
-def _search(graph: Graph, profile: str, snapped, overlay, strict: bool, relaxed: bool) -> Path | None:
+def _search(graph: Graph, profile: str, snapped, overlay, strict: bool, relaxed: bool,
+            banned: set[int] = frozenset()) -> Path | None:
     start, goal = snapped
     _, start_d, start_edge, start_t, start_point = start
     _, goal_d, goal_edge, goal_t, goal_point = goal
@@ -143,6 +156,8 @@ def _search(graph: Graph, profile: str, snapped, overlay, strict: bool, relaxed:
 
     def step(index: int, source, target, t_from: float, t_to: float):
         """Cost and record for moving along (part of) an edge, or None if not allowed."""
+        if index in banned:
+            return None
         edge = graph.edges[index]
         if profile == "car" and not car_direction_allowed(edge.tags, t_to >= t_from):
             return None

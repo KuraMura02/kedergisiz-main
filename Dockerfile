@@ -9,13 +9,18 @@ RUN addgroup --system app && adduser --system --ingroup app app
 
 COPY backend/requirements.txt /app/requirements.txt
 RUN pip install --no-cache-dir -r /app/requirements.txt
+# fail the build, not the first upload, if the stitching libraries cannot load on this image
+RUN python -c "import cv2, numpy"
 
 COPY backend /app/backend
 COPY frontend /app/frontend
 COPY start.sh /app/start.sh
 RUN chmod +x /app/start.sh
 
-ENV FRONTEND_DIR=/app/frontend \
+# The image is production unless told otherwise: it refuses to start without a random JWT_SECRET,
+# which is given at run time and never written here.
+ENV ENVIRONMENT=production \
+    FRONTEND_DIR=/app/frontend \
     PHOTO_STORAGE_DIR=/app/backend/storage/photos \
     DATABASE_URL=sqlite:///./kedergisiz.db
 

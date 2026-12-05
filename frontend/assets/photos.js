@@ -43,7 +43,7 @@ function sourceLine(x) {
   return `<p class="footer-note"><strong><a href="${escapeHtml(x.page_url)}" target="_blank" rel="noopener">${escapeHtml(logo)}</a></strong>
     · автор: ${escapeHtml(x.author)} · <a href="${escapeHtml(x.license_url)}" target="_blank" rel="noopener">${escapeHtml(x.license)}</a>
     <br>снято: ${x.captured_at ? new Date(x.captured_at).toLocaleDateString() : "дата неизвестна"}
-    · точность координат: ${x.position_accuracy_m != null ? `±${Math.round(x.position_accuracy_m)} м` : "неизвестна"}${x.is_pano ? " · панорама" : ""}</p>
+    · точность координат: ${x.position_accuracy_m != null ? `±${Math.round(x.position_accuracy_m)} м` : "неизвестна"}${x.is_pano ? " · 360°-панорама (по данным источника)" : " · обычное фото"}</p>
     ${x.provider_labels.length ? `<details><summary>Распознавание ${escapeHtml(x.label)} (не проверено)</summary><p class="footer-note">${x.provider_labels.map(escapeHtml).join(", ")}</p></details>` : ""}
     ${x.routing_allowed ? "" : `<p class="muted footer-note">По условиям источника снимок не используется в маршрутах.</p>`}
     ${x.ai_allowed ? "" : `<p class="muted footer-note">${escapeHtml(x.terms_note)}</p>`}
@@ -57,8 +57,10 @@ export function photoBlock(p) {
   const x = p.external;
   const canAnalyze = p.can_manage && (!x || x.ai_allowed);
   return `<article class="photo-block" data-photo="${p.id}">
-    ${p.url ? `<a href="${x ? escapeHtml(x.page_url) : p.url}" target="_blank" rel="noopener"><img src="${p.url}" alt="Фото: ${escapeHtml(p.element_label)}, загружено ${new Date(p.created_at).toLocaleDateString()}" loading="lazy"></a>`
+    ${p.url ? `<a href="${escapeHtml(x ? x.page_url : p.url)}" target="_blank" rel="noopener"><img src="${escapeHtml(p.url)}" alt="Фото: ${escapeHtml(p.element_label)}, загружено ${new Date(p.created_at).toLocaleDateString()}" loading="lazy"></a>`
       : `<p class="notice">Фото на модерации: изображение пока видно только автору и администратору.</p>`}
+    ${p.pano && p.url ? `<p><button class="btn btn-primary" type="button" data-open-pano="${p.id}">Открыть панораму</button>
+      <span class="muted footer-note">${escapeHtml(p.pano.method_label)}${p.pano.full ? ", 360°" : `, обзор ${Math.round(p.pano.haov)}°`}</span></p>` : ""}
     ${x ? sourceLine(x) : `<p class="muted footer-note">${escapeHtml(p.element_label)} · ${new Date(p.created_at).toLocaleString()} · ${MODERATION[p.moderation_status] || ""}</p>`}
     ${a ? `<p class="muted footer-note">Модель: ${escapeHtml(a.model || "—")} · анализ ${new Date(a.created_at).toLocaleString()}</p>
       <ul class="clean findings">${known.map(findingRow).join("") || "<li class='muted'>Уверенно определить по фото ничего не удалось.</li>"}</ul>
@@ -73,7 +75,7 @@ export function photoBlock(p) {
 
 export function bindPhotoActions(root, { onChange, toast }) {
   root.querySelectorAll("[data-analyze]").forEach((btn) => btn.addEventListener("click", async () => {
-    if (!confirm("Передать это фото внешнему AI-сервису (Google Gemini)? Убедитесь, что на нём нет лиц крупным планом и документов.")) return;
+    if (!confirm("Передать это фото внешнему AI-сервису (Google Gemini)?\n\nЛица и номера автоматически не размываются: снимок уйдёт как есть. Нажимая «ОК», вы подтверждаете, что проверили его и на нём нет узнаваемых лиц, читаемых номеров и документов.")) return;
     btn.disabled = true; btn.textContent = "Анализируем…";
     try { await api.analyzePhoto(btn.dataset.analyze); toast("Анализ сохранён, ожидает проверки"); }
     catch (e) { toast(analysisError(e)); }

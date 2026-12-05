@@ -28,10 +28,12 @@ from .db import get_db, init_db
 from .features import ELEMENTS, FEATURES, PATH_ELEMENTS, STREET_WARNING_FEATURES
 from .imagery import api as imagery_api
 from .imagery import service as imagery_service
+from .limits import BodyLimit
 from .maintenance import delete_building, purge_demo_data
 from .media import evidence_levels, log_change, nearby_street_photos, photo_out, save_photo, visible_photos
 from .media import router as media_router
 from .panorama import api as panorama_api
+from .panorama import upload as panorama_upload
 from .models import (
     ACCESSIBLE,
     INACCESSIBLE,
@@ -61,6 +63,7 @@ from .models import (
 from .obstacle_catalog import CATALOG, label_of
 from .ratelimit import rate_limit
 from .routing import active_obstacles, build_accessible_route, haversine_m, loaded_graphs
+from .routing.service import NoDetour
 from .routing.geo import project_on_segment
 from .routing.import_osm import import_region
 from .routing.service import data_dir
@@ -110,6 +113,7 @@ app = FastAPI(
     version=__version__,
 )
 
+app.add_middleware(BodyLimit)  # added first: CORS headers still wrap its refusals
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.cors_origins_list,
@@ -158,6 +162,7 @@ def _auto_import() -> None:
 app.include_router(media_router)
 app.include_router(imagery_api.router)
 app.include_router(panorama_api.router)
+app.include_router(panorama_upload.router)
 
 
 # --------------------------------------------------------------------------
@@ -509,14 +514,18 @@ async def create_route(payload: RouteRequest, user: User | None = Depends(get_op
                        db: Session = Depends(get_db)):
     if payload.destination_building_id and db.get(Building, payload.destination_building_id) is None:
         raise HTTPException(status_code=404, detail="Здание не найдено.")
-    route = await build_accessible_route(
-        db,
-        origin=(payload.origin.lat, payload.origin.lng), origin_name=payload.origin.name,
-        destination=(payload.destination.lat, payload.destination.lng),
-        destination_name=payload.destination.name,
-        destination_building_id=payload.destination_building_id,
-        profile=payload.profile, user_id=user.id if user else None, strict=payload.strict,
-    )
+    try:
+        route = await build_accessible_route(
+            db,
+            avoid=[(p.lat, p.lng) for p in payload.avoid],
+            origin=(payload.origin.lat, payload.origin.lng), origin_name=payload.origin.name,
+            destination=(payload.destination.lat, payload.destination.lng),
+            destination_name=payload.destination.name,
+            destination_building_id=payload.destination_building_id,
+            profile=payload.profile, user_id=user.id if user else None, strict=payload.strict,
+        )
+    except NoDetour as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     _warn_pending_findings(db, route)
     return _route_out(db, route)
 
@@ -687,7 +696,8 @@ def my_photos(user: User = Depends(get_current_user), db: Session = Depends(get_
     return [photo_out(db, p, user) for p in items]
 
 
-@app.post("/api/reports/{report_id}/photo", response_model=ReportOut, tags=["reports"])
+@app.post("/api/reports/{report_id}/photo", response_model=ReportOut, tags=["reports"],
+          dependencies=[Depends(rate_limit("report-photo", 10))])
 async def add_report_photo(report_id: str, file: UploadFile = File(...),
                            user: User | None = Depends(get_optional_user), db: Session = Depends(get_db)):
     r = db.get(Report, report_id)

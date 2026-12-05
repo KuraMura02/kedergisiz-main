@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from functools import lru_cache
 from pathlib import Path
 
@@ -10,6 +11,8 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 BACKEND_DIR = Path(__file__).resolve().parents[1]
+# set by Railway itself in every deployment
+RAILWAY_VARS = ("RAILWAY_ENVIRONMENT", "RAILWAY_ENVIRONMENT_NAME", "RAILWAY_PROJECT_ID", "RAILWAY_SERVICE_ID")
 
 
 class Settings(BaseSettings):
@@ -71,6 +74,9 @@ class Settings(BaseSettings):
     photo_storage_dir: str = Field(default="./storage/photos", validate_default=True)
     max_file_size_bytes: int = 10 * 1024 * 1024
     max_image_dimension: int = 2048
+    pano_max_file_bytes: int = 30 * 1024 * 1024  # one ready 360° picture
+    pano_max_set_bytes: int = 150 * 1024 * 1024  # all frames of one panorama, or one video
+    pano_max_width: int = 4096  # larger textures do not open on many phones
 
     # --- CORS ---
     cors_origins: str = "*"
@@ -95,13 +101,20 @@ class Settings(BaseSettings):
         return v if Path(v).is_absolute() else str((BACKEND_DIR / v).resolve())
 
     def check_production_secrets(self) -> None:
-        weak = self.jwt_secret.startswith("change-me") or len(self.jwt_secret) < 32
-        if self.environment.lower() == "production" and weak:
-            raise RuntimeError("Set a random JWT_SECRET (32+ characters) before running in production.")
+        secret = self.jwt_secret.strip()
+        weak = len(secret) < 32 or secret.lower().startswith(("change-me", "changeme"))  # empty counts as short
+        # a deployment is public even when ENVIRONMENT was forgotten
+        deployed = (self.environment.strip().lower() in ("production", "prod")
+                    or any(os.environ.get(name) for name in RAILWAY_VARS))
+        if deployed and weak:
+            raise RuntimeError("Set a random JWT_SECRET (32+ characters) before running in production or on Railway.")
+        if any(os.environ.get(name) for name in RAILWAY_VARS) and self.database_url.startswith("sqlite"):
+            # the container disk is wiped on every deploy: accounts and reports would silently vanish
+            raise RuntimeError("Set DATABASE_URL to the Railway PostgreSQL database; SQLite is not kept on Railway.")
 
     @property
     def cors_origins_list(self) -> list[str]:
-        return [o.strip() for o in self.cors_origins.split(",") if o.strip()]
+        return [o.strip().rstrip("/") for o in self.cors_origins.split(",") if o.strip()]
 
 
 
